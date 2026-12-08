@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: event-organisation
+    runtime: node
+    plan: free
+    buildCommand: echo "No npm build needed"
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false

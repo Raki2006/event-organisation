@@ -91,11 +91,11 @@ function csvEscape(value) {
   return text;
 }
 
-function generateLotNumber(db, projectId, eventId, eventCode) {
+async function generateLotNumber(db, projectId, eventId, eventCode) {
   const prefix = String(eventCode || 'REG').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'REG';
   const rows = eventId
-    ? db.prepare('SELECT lot_number FROM registrations WHERE project_id = ? AND event_id = ?').all(projectId, eventId)
-    : db.prepare('SELECT lot_number FROM registrations WHERE project_id = ?').all(projectId);
+    ? await db.all('SELECT lot_number FROM registrations WHERE project_id = ? AND event_id = ?', projectId, eventId)
+    : await db.all('SELECT lot_number FROM registrations WHERE project_id = ?', projectId);
   let maxNum = 0;
   const pattern = new RegExp(`^${prefix}-(\\d+)$`);
   for (const row of rows) {
@@ -145,17 +145,18 @@ function formatAdminUser(row) {
   };
 }
 
-function fetchAdminById(db, adminId) {
-  return db.prepare(`
-    SELECT a.id, a.full_name, a.username, a.role, a.project_id, a.event_id,
-           e.name AS event_name, e.code AS event_code, a.created_at
-    FROM admins a
-    LEFT JOIN events e ON e.id = a.event_id
-    WHERE a.id = ?
-  `).get(adminId);
+async function fetchAdminById(db, adminId) {
+  return db.get(
+    `SELECT a.id, a.full_name, a.username, a.role, a.project_id, a.event_id,
+            e.name AS event_name, e.code AS event_code, a.created_at
+     FROM admins a
+     LEFT JOIN events e ON e.id = a.event_id
+     WHERE a.id = ?`,
+    adminId
+  );
 }
 
-function generateUniqueEventCode(db, projectId, eventName, requestedCode = '') {
+async function generateUniqueEventCode(db, projectId, eventName, requestedCode = '') {
   const manual = String(requestedCode || '').trim().toUpperCase();
   if (manual) return manual;
   const words = String(eventName || '').trim().toUpperCase().replace(/[^A-Z0-9\s]/g, '').split(/\s+/).filter(Boolean);
@@ -163,9 +164,8 @@ function generateUniqueEventCode(db, projectId, eventName, requestedCode = '') {
     ? words.map((w) => w[0]).join('').slice(0, 6)
     : (words[0] || 'EV').slice(0, 4);
   if (!base) base = 'EV';
-  const existing = new Set(
-    db.prepare('SELECT UPPER(code) AS code FROM events WHERE project_id = ?').all(projectId).map((r) => r.code)
-  );
+  const rows = await db.all('SELECT UPPER(code) AS code FROM events WHERE project_id = ?', projectId);
+  const existing = new Set(rows.map((r) => r.code));
   if (!existing.has(base)) return base;
   let num = 2;
   while (existing.has(`${base}${num}`)) num += 1;
@@ -237,30 +237,31 @@ function extractSummaryFromAnswers(fields, answers) {
   return { participantName, collegeName, department, phone, email, teamMembers };
 }
 
-function computeShortlist(db, eventId, { resetManualOverrides = false } = {}) {
-  const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+async function computeShortlist(db, eventId, { resetManualOverrides = false } = {}) {
+  const event = await db.get('SELECT * FROM events WHERE id = ?', eventId);
   if (!event) return null;
 
   if (resetManualOverrides) {
-    db.prepare('UPDATE registrations SET manual_override = 0 WHERE event_id = ?').run(eventId);
+    await db.run('UPDATE registrations SET manual_override = 0 WHERE event_id = ?', eventId);
   }
 
-  const rows = db.prepare(`
-    SELECT id, checkin_status, prelim_score, tie_breaker_score, manual_override, qualification_status
-    FROM registrations
-    WHERE event_id = ?
-    ORDER BY
-      CASE WHEN prelim_score IS NULL THEN 1 ELSE 0 END ASC,
-      prelim_score DESC,
-      tie_breaker_score DESC,
-      id ASC
-  `).all(eventId);
+  const rows = await db.all(
+    `SELECT id, checkin_status, prelim_score, tie_breaker_score, manual_override, qualification_status
+     FROM registrations
+     WHERE event_id = ?
+     ORDER BY
+       CASE WHEN prelim_score IS NULL THEN 1 ELSE 0 END ASC,
+       prelim_score DESC,
+       tie_breaker_score DESC,
+       id ASC`,
+    eventId
+  );
 
-  const updateStmt = db.prepare(`
+  const updateSql = `
     UPDATE registrations
     SET qualification_status = ?
     WHERE id = ?
-  `);
+  `;
 
   const manualQualifiedIds = new Set(
     rows.filter((r) => r.manual_override === 1 && r.qualification_status === 'QUALIFIED').map((r) => r.id)
@@ -271,29 +272,31 @@ function computeShortlist(db, eventId, { resetManualOverrides = false } = {}) {
     if (row.manual_override === 1) continue;
 
     if (row.prelim_score === null || row.checkin_status === 'ABSENT') {
-      updateStmt.run('NOT_QUALIFIED', row.id);
+      await db.run(updateSql, 'NOT_QUALIFIED', row.id);
       continue;
     }
 
     if (qualifiedCount < event.qualifiers_limit) {
-      updateStmt.run('QUALIFIED', row.id);
+      await db.run(updateSql, 'QUALIFIED', row.id);
       qualifiedCount += 1;
     } else {
-      updateStmt.run('NOT_QUALIFIED', row.id);
+      await db.run(updateSql, 'NOT_QUALIFIED', row.id);
     }
   }
 
-  return db.prepare(`
-    SELECT r.*, c.name AS college_name, c.short_code AS college_code, c.college_type
-    FROM registrations r
-    LEFT JOIN colleges c ON c.id = r.college_id
-    WHERE r.event_id = ?
-    ORDER BY
-      CASE WHEN r.prelim_score IS NULL THEN 1 ELSE 0 END ASC,
-      r.prelim_score DESC,
-      r.tie_breaker_score DESC,
-      r.id ASC
-  `).all(eventId).map(hydrateRegistration);
+  const updatedRows = await db.all(
+    `SELECT r.*, c.name AS college_name, c.short_code AS college_code, c.college_type
+     FROM registrations r
+     LEFT JOIN colleges c ON c.id = r.college_id
+     WHERE r.event_id = ?
+     ORDER BY
+       CASE WHEN r.prelim_score IS NULL THEN 1 ELSE 0 END ASC,
+       r.prelim_score DESC,
+       r.tie_breaker_score DESC,
+       r.id ASC`,
+    eventId
+  );
+  return updatedRows.map(hydrateRegistration);
 }
 
 function serveStaticFile(res, urlPath) {
@@ -325,20 +328,23 @@ function requireProjectId(parsedUrl, body = null) {
   return Number.isInteger(value) && value > 0 ? value : null;
 }
 
-function withUndoCheckpoint(db, projectId, label, actionFn) {
-  const before = captureProjectSnapshot(db, projectId);
-  const result = actionFn();
-  recordUndoCheckpoint(db, projectId, label, before);
+async function withUndoCheckpoint(db, projectId, label, actionFn) {
+  const before = await captureProjectSnapshot(db, projectId);
+  const result = await actionFn();
+  await recordUndoCheckpoint(db, projectId, label, before);
   return result;
 }
 
 function createAppServer(options = {}) {
   const dbPath = options.dbPath || DB_PATH;
   const exportsDir = options.exportsDir || EXPORTS_DIR;
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   fs.mkdirSync(exportsDir, { recursive: true });
 
-  const db = createDatabase(dbPath);
+  const dbPromise = createDatabase({
+    dbPath,
+    tursoUrl: options.tursoUrl,
+    tursoAuthToken: options.tursoAuthToken
+  });
 
   const server = http.createServer(async (req, res) => {
     const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -351,10 +357,18 @@ function createAppServer(options = {}) {
         return;
       }
 
+      if (method === 'GET' && pathname === '/api/health') {
+        const db = await dbPromise;
+        sendJson(res, 200, { ok: true, dbMode: db.mode });
+        return;
+      }
+
+      const db = await dbPromise;
+
       // Auth & First-Admin Setup (Public)
       if (method === 'GET' && pathname === '/api/auth/status') {
-        const hasAdmins = hasAnyAdmins(db);
-        const admin = getSessionAdmin(db, req);
+        const hasAdmins = await hasAnyAdmins(db);
+        const admin = await getSessionAdmin(db, req);
         sendJson(res, 200, {
           hasAdmins,
           authenticated: Boolean(admin),
@@ -364,7 +378,7 @@ function createAppServer(options = {}) {
       }
 
       if (method === 'POST' && pathname === '/api/auth/setup') {
-        if (hasAnyAdmins(db)) {
+        if (await hasAnyAdmins(db)) {
           sendError(res, 403, 'Owner already exists. Please sign in.');
           return;
         }
@@ -376,13 +390,16 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'Full name, username, and password (min 4 characters) are required');
           return;
         }
-        const info = db.prepare(`
-          INSERT INTO admins (full_name, username, password_hash, role)
-          VALUES (?, ?, ?, 'OWNER')
-        `).run(fullName, username, hashPassword(password));
-        const admin = formatAdminUser(fetchAdminById(db, info.lastInsertRowid));
-        const session = createSession(db, admin.id);
-        sendJson(res, 201, { admin }, { 'Set-Cookie': buildSessionCookie(session.token) });
+        const info = await db.run(
+          `INSERT INTO admins (full_name, username, password_hash, role)
+           VALUES (?, ?, ?, 'OWNER')`,
+          fullName,
+          username,
+          hashPassword(password)
+        );
+        const admin = formatAdminUser(await fetchAdminById(db, info.lastInsertRowid));
+        const session = await createSession(db, admin.id);
+        sendJson(res, 201, { admin }, { 'Set-Cookie': buildSessionCookie(session.token, req) });
         return;
       }
 
@@ -390,24 +407,24 @@ function createAppServer(options = {}) {
         const body = await readJsonBody(req);
         const username = String(body.username || '').trim().toLowerCase();
         const password = String(body.password || '');
-        const adminRow = db.prepare('SELECT * FROM admins WHERE LOWER(username) = ?').get(username);
+        const adminRow = await db.get('SELECT * FROM admins WHERE LOWER(username) = ?', username);
         if (!adminRow || !verifyPassword(password, adminRow.password_hash)) {
           sendError(res, 401, 'Invalid username or password');
           return;
         }
-        const session = createSession(db, adminRow.id);
+        const session = await createSession(db, adminRow.id);
         sendJson(
           res,
           200,
-          { admin: formatAdminUser(fetchAdminById(db, adminRow.id)) },
-          { 'Set-Cookie': buildSessionCookie(session.token) }
+          { admin: formatAdminUser(await fetchAdminById(db, adminRow.id)) },
+          { 'Set-Cookie': buildSessionCookie(session.token, req) }
         );
         return;
       }
 
       if (method === 'POST' && pathname === '/api/auth/logout') {
-        deleteSession(db, req);
-        sendJson(res, 200, { loggedOut: true }, { 'Set-Cookie': buildClearSessionCookie() });
+        await deleteSession(db, req);
+        sendJson(res, 200, { loggedOut: true }, { 'Set-Cookie': buildClearSessionCookie(req) });
         return;
       }
 
@@ -418,35 +435,40 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'projectId is required in registration link');
           return;
         }
-        const project = db.prepare('SELECT id, name, project_type, organiser_name FROM projects WHERE id = ?').get(projectId);
+        const project = await db.get('SELECT id, name, project_type, organiser_name FROM projects WHERE id = ?', projectId);
         if (!project) {
           sendError(res, 404, 'Event project not found');
           return;
         }
-        const events = db.prepare(`
-          SELECT id, code, name, category, prelim_mode, team_size, min_team_size, max_team_size, prelim_datetime, venue, rules, status
-          FROM events
-          WHERE project_id = ?
-          ORDER BY id ASC
-        `).all(projectId);
-        const colleges = db.prepare(`
-          SELECT id, name, short_code, college_type
-          FROM colleges
-          WHERE project_id = ?
-          ORDER BY name ASC
-        `).all(projectId);
-        const contentBoxes = db.prepare(`
-          SELECT id, title, content, updated_at
-          FROM content_boxes
-          WHERE project_id = ? AND show_on_register_link = 1
-          ORDER BY id ASC
-        `).all(projectId);
-        const fields = db.prepare(`
-          SELECT *
-          FROM registration_fields
-          WHERE project_id = ?
-          ORDER BY sort_order ASC, id ASC
-        `).all(projectId).map(parseFieldRow);
+        const events = await db.all(
+          `SELECT id, code, name, category, prelim_mode, team_size, min_team_size, max_team_size, prelim_datetime, venue, rules, status
+           FROM events
+           WHERE project_id = ?
+           ORDER BY id ASC`,
+          projectId
+        );
+        const colleges = await db.all(
+          `SELECT id, name, short_code, college_type
+           FROM colleges
+           WHERE project_id = ?
+           ORDER BY name ASC`,
+          projectId
+        );
+        const contentBoxes = await db.all(
+          `SELECT id, title, content, updated_at
+           FROM content_boxes
+           WHERE project_id = ? AND show_on_register_link = 1
+           ORDER BY id ASC`,
+          projectId
+        );
+        const fieldRows = await db.all(
+          `SELECT *
+           FROM registration_fields
+           WHERE project_id = ?
+           ORDER BY sort_order ASC, id ASC`,
+          projectId
+        );
+        const fields = fieldRows.map(parseFieldRow);
         sendJson(res, 200, { project, events, colleges, contentBoxes, fields });
         return;
       }
@@ -458,7 +480,7 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'Project ID is required');
           return;
         }
-        const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId);
+        const project = await db.get('SELECT * FROM projects WHERE id = ?', projectId);
         if (!project) {
           sendError(res, 404, 'Event project not found');
           return;
@@ -467,17 +489,16 @@ function createAppServer(options = {}) {
         const eventId = body.event_id ? Number(body.event_id) : null;
         let event = null;
         if (eventId) {
-          event = db.prepare('SELECT * FROM events WHERE id = ? AND project_id = ?').get(eventId, projectId);
+          event = await db.get('SELECT * FROM events WHERE id = ? AND project_id = ?', eventId, projectId);
           if (!event) {
             sendError(res, 404, 'Preliminary event not found for this project');
             return;
           }
         }
 
-        const customFields = db
-          .prepare('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC')
-          .all(projectId)
-          .map(parseFieldRow);
+        const customFields = (
+          await db.all('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC', projectId)
+        ).map(parseFieldRow);
         const rawAnswers = body.answers && typeof body.answers === 'object' ? body.answers : {};
         const participantNames = Array.isArray(body.participant_names)
           ? body.participant_names.map((n) => String(n || '').trim()).filter(Boolean)
@@ -567,17 +588,19 @@ function createAppServer(options = {}) {
           return;
         }
 
-        const registration = withUndoCheckpoint(
+        const registration = await withUndoCheckpoint(
           db,
           projectId,
           `Online reg (${event ? event.code : 'REG'})`,
-          () => {
+          async () => {
             let collegeId = body.college_id ? Number(body.college_id) : null;
             const colNameToLink = String(body.new_college_name || summary.collegeName || '').trim();
             if (!collegeId && colNameToLink) {
-              const existingCol = db
-                .prepare('SELECT id FROM colleges WHERE project_id = ? AND LOWER(name) = LOWER(?)')
-                .get(projectId, colNameToLink);
+              const existingCol = await db.get(
+                'SELECT id FROM colleges WHERE project_id = ? AND LOWER(name) = LOWER(?)',
+                projectId,
+                colNameToLink
+              );
               if (existingCol) {
                 collegeId = existingCol.id;
               } else {
@@ -589,10 +612,9 @@ function createAppServer(options = {}) {
                   .toUpperCase()
                   .replace(/[^A-Z0-9]/g, '')
                   .slice(0, 6) || 'COL';
-                const colInfo = db.prepare(`
-                  INSERT INTO colleges (project_id, name, short_code, college_type, city)
-                  VALUES (?, ?, ?, ?, ?)
-                `).run(
+                const colInfo = await db.run(
+                  `INSERT INTO colleges (project_id, name, short_code, college_type, city)
+                   VALUES (?, ?, ?, ?, ?)`,
                   projectId,
                   colNameToLink,
                   autoCode,
@@ -603,14 +625,13 @@ function createAppServer(options = {}) {
               }
             }
 
-            const lotNumber = generateLotNumber(db, projectId, event ? event.id : null, event ? event.code : 'REG');
-            const info = db.prepare(`
-              INSERT INTO registrations (
-                project_id, lot_number, event_id, college_id, participant_name,
-                team_members, department, phone, email, custom_answers_json, checkin_status
-              )
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REGISTERED')
-            `).run(
+            const lotNumber = await generateLotNumber(db, projectId, event ? event.id : null, event ? event.code : 'REG');
+            const info = await db.run(
+              `INSERT INTO registrations (
+                 project_id, lot_number, event_id, college_id, participant_name,
+                 team_members, department, phone, email, custom_answers_json, checkin_status
+               )
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REGISTERED')`,
               projectId,
               lotNumber,
               event ? event.id : null,
@@ -622,15 +643,16 @@ function createAppServer(options = {}) {
               String(body.email || summary.email || '').trim(),
               JSON.stringify(cleanAnswers)
             );
-            const row = db.prepare(`
-              SELECT r.*, e.name AS event_name, e.code AS event_code, e.prelim_mode,
-                     c.name AS college_name, c.short_code AS college_code, p.name AS project_name
-              FROM registrations r
-              LEFT JOIN events e ON e.id = r.event_id
-              LEFT JOIN colleges c ON c.id = r.college_id
-              JOIN projects p ON p.id = r.project_id
-              WHERE r.id = ?
-            `).get(info.lastInsertRowid);
+            const row = await db.get(
+              `SELECT r.*, e.name AS event_name, e.code AS event_code, e.prelim_mode,
+                      c.name AS college_name, c.short_code AS college_code, p.name AS project_name
+               FROM registrations r
+               LEFT JOIN events e ON e.id = r.event_id
+               LEFT JOIN colleges c ON c.id = r.college_id
+               JOIN projects p ON p.id = r.project_id
+               WHERE r.id = ?`,
+              info.lastInsertRowid
+            );
             return hydrateRegistration(row);
           }
         );
@@ -641,8 +663,8 @@ function createAppServer(options = {}) {
 
       // Role-based authentication & permission guard (quiz portal remains public)
       let currentAdmin = null;
-      if (!pathname.startsWith('/api/quiz/') && hasAnyAdmins(db)) {
-        currentAdmin = getSessionAdmin(db, req);
+      if (!pathname.startsWith('/api/quiz/') && (await hasAnyAdmins(db))) {
+        currentAdmin = await getSessionAdmin(db, req);
         if (!currentAdmin) {
           sendError(res, 401, 'Sign in required');
           return;
@@ -691,21 +713,22 @@ function createAppServer(options = {}) {
       if (method === 'GET' && pathname === '/api/admins') {
         const projectId = requireProjectId(parsedUrl);
         const rows = projectId
-          ? db.prepare(`
-              SELECT a.id, a.full_name, a.username, a.role, a.project_id, a.event_id,
-                     e.name AS event_name, e.code AS event_code, a.created_at
-              FROM admins a
-              LEFT JOIN events e ON e.id = a.event_id
-              WHERE a.project_id IS NULL OR a.project_id = ?
-              ORDER BY a.id ASC
-            `).all(projectId)
-          : db.prepare(`
-              SELECT a.id, a.full_name, a.username, a.role, a.project_id, a.event_id,
-                     e.name AS event_name, e.code AS event_code, a.created_at
-              FROM admins a
-              LEFT JOIN events e ON e.id = a.event_id
-              ORDER BY a.id ASC
-            `).all();
+          ? await db.all(
+              `SELECT a.id, a.full_name, a.username, a.role, a.project_id, a.event_id,
+                      e.name AS event_name, e.code AS event_code, a.created_at
+               FROM admins a
+               LEFT JOIN events e ON e.id = a.event_id
+               WHERE a.project_id IS NULL OR a.project_id = ?
+               ORDER BY a.id ASC`,
+              projectId
+            )
+          : await db.all(
+              `SELECT a.id, a.full_name, a.username, a.role, a.project_id, a.event_id,
+                      e.name AS event_name, e.code AS event_code, a.created_at
+               FROM admins a
+               LEFT JOIN events e ON e.id = a.event_id
+               ORDER BY a.id ASC`
+            );
         sendJson(res, 200, { admins: rows.map(formatAdminUser) });
         return;
       }
@@ -724,7 +747,7 @@ function createAppServer(options = {}) {
             sendError(res, 400, 'event_id is required for an Event Admin');
             return;
           }
-          const ev = db.prepare('SELECT id, project_id, name FROM events WHERE id = ?').get(eventId);
+          const ev = await db.get('SELECT id, project_id, name FROM events WHERE id = ?', eventId);
           if (!ev) {
             sendError(res, 404, 'Event not found');
             return;
@@ -737,17 +760,23 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'Full name, username, and password (min 4 characters) are required');
           return;
         }
-        const existingUser = db.prepare('SELECT id FROM admins WHERE LOWER(username) = ?').get(username);
+        const existingUser = await db.get('SELECT id FROM admins WHERE LOWER(username) = ?', username);
         if (existingUser) {
           sendError(res, 409, 'Username already exists. Please choose a different username.');
           return;
         }
 
-        const info = db.prepare(`
-          INSERT INTO admins (full_name, username, password_hash, role, project_id, event_id)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `).run(fullName, username, hashPassword(password), role, projectId, role === 'EVENT_ADMIN' ? eventId : null);
-        const admin = formatAdminUser(fetchAdminById(db, info.lastInsertRowid));
+        const info = await db.run(
+          `INSERT INTO admins (full_name, username, password_hash, role, project_id, event_id)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          fullName,
+          username,
+          hashPassword(password),
+          role,
+          projectId,
+          role === 'EVENT_ADMIN' ? eventId : null
+        );
+        const admin = formatAdminUser(await fetchAdminById(db, info.lastInsertRowid));
         sendJson(res, 201, { admin });
         return;
       }
@@ -755,7 +784,7 @@ function createAppServer(options = {}) {
       const adminMatch = /^\/api\/admins\/(\d+)$/.exec(pathname);
       if (adminMatch) {
         const adminId = Number(adminMatch[1]);
-        const target = db.prepare('SELECT * FROM admins WHERE id = ?').get(adminId);
+        const target = await db.get('SELECT * FROM admins WHERE id = ?', adminId);
         if (!target) {
           sendError(res, 404, 'Admin not found');
           return;
@@ -771,10 +800,14 @@ function createAppServer(options = {}) {
           const nextHash = body.password && String(body.password).length >= 4
             ? hashPassword(body.password)
             : target.password_hash;
-          db.prepare(`
-            UPDATE admins SET full_name = ?, role = ?, password_hash = ? WHERE id = ?
-          `).run(nextName || target.full_name, nextRole, nextHash, adminId);
-          const updated = formatAdminUser(fetchAdminById(db, adminId));
+          await db.run(
+            'UPDATE admins SET full_name = ?, role = ?, password_hash = ? WHERE id = ?',
+            nextName || target.full_name,
+            nextRole,
+            nextHash,
+            adminId
+          );
+          const updated = formatAdminUser(await fetchAdminById(db, adminId));
           sendJson(res, 200, { admin: updated });
           return;
         }
@@ -783,12 +816,12 @@ function createAppServer(options = {}) {
             sendError(res, 400, 'You cannot delete the currently signed-in account');
             return;
           }
-          const totalOwners = db.prepare("SELECT COUNT(*) AS count FROM admins WHERE role = 'OWNER'").get().count;
-          if (target.role === 'OWNER' && totalOwners <= 1) {
+          const totalOwnersRow = await db.get("SELECT COUNT(*) AS count FROM admins WHERE role = 'OWNER'");
+          if (target.role === 'OWNER' && Number(totalOwnersRow?.count || 0) <= 1) {
             sendError(res, 400, 'At least one Owner account must remain');
             return;
           }
-          db.prepare('DELETE FROM admins WHERE id = ?').run(adminId);
+          await db.run('DELETE FROM admins WHERE id = ?', adminId);
           sendJson(res, 200, { deleted: true });
           return;
         }
@@ -801,9 +834,7 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'projectId is required');
           return;
         }
-        const contentBoxes = db
-          .prepare('SELECT * FROM content_boxes WHERE project_id = ? ORDER BY id DESC')
-          .all(projectId);
+        const contentBoxes = await db.all('SELECT * FROM content_boxes WHERE project_id = ? ORDER BY id DESC', projectId);
         sendJson(res, 200, { contentBoxes });
         return;
       }
@@ -817,18 +848,17 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'project_id, title, and content are required');
           return;
         }
-        const created = withUndoCheckpoint(db, projectId, `Add content box: ${title}`, () => {
-          const info = db.prepare(`
-            INSERT INTO content_boxes (project_id, title, content, show_on_register_link, created_by)
-            VALUES (?, ?, ?, ?, ?)
-          `).run(
+        const created = await withUndoCheckpoint(db, projectId, `Add content box: ${title}`, async () => {
+          const info = await db.run(
+            `INSERT INTO content_boxes (project_id, title, content, show_on_register_link, created_by)
+             VALUES (?, ?, ?, ?, ?)`,
             projectId,
             title,
             content,
             body.show_on_register_link === false || body.show_on_register_link === 0 ? 0 : 1,
             currentAdmin ? currentAdmin.full_name : 'Owner'
           );
-          return db.prepare('SELECT * FROM content_boxes WHERE id = ?').get(info.lastInsertRowid);
+          return db.get('SELECT * FROM content_boxes WHERE id = ?', info.lastInsertRowid);
         });
         sendJson(res, 201, { contentBox: created });
         return;
@@ -837,7 +867,7 @@ function createAppServer(options = {}) {
       const contentBoxMatch = /^\/api\/content-boxes\/(\d+)$/.exec(pathname);
       if (contentBoxMatch) {
         const boxId = Number(contentBoxMatch[1]);
-        const existing = db.prepare('SELECT * FROM content_boxes WHERE id = ?').get(boxId);
+        const existing = await db.get('SELECT * FROM content_boxes WHERE id = ?', boxId);
         if (!existing) {
           sendError(res, 404, 'Content box not found');
           return;
@@ -853,20 +883,24 @@ function createAppServer(options = {}) {
           const showPublic = body.show_on_register_link !== undefined
             ? (body.show_on_register_link ? 1 : 0)
             : existing.show_on_register_link;
-          const updated = withUndoCheckpoint(db, existing.project_id, `Update content box: ${title}`, () => {
-            db.prepare(`
-              UPDATE content_boxes
-              SET title = ?, content = ?, show_on_register_link = ?, updated_at = CURRENT_TIMESTAMP
-              WHERE id = ?
-            `).run(title, content, showPublic, boxId);
-            return db.prepare('SELECT * FROM content_boxes WHERE id = ?').get(boxId);
+          const updated = await withUndoCheckpoint(db, existing.project_id, `Update content box: ${title}`, async () => {
+            await db.run(
+              `UPDATE content_boxes
+               SET title = ?, content = ?, show_on_register_link = ?, updated_at = CURRENT_TIMESTAMP
+               WHERE id = ?`,
+              title,
+              content,
+              showPublic,
+              boxId
+            );
+            return db.get('SELECT * FROM content_boxes WHERE id = ?', boxId);
           });
           sendJson(res, 200, { contentBox: updated });
           return;
         }
         if (method === 'DELETE') {
-          withUndoCheckpoint(db, existing.project_id, `Delete content box: ${existing.title}`, () => {
-            db.prepare('DELETE FROM content_boxes WHERE id = ?').run(boxId);
+          await withUndoCheckpoint(db, existing.project_id, `Delete content box: ${existing.title}`, async () => {
+            await db.run('DELETE FROM content_boxes WHERE id = ?', boxId);
           });
           sendJson(res, 200, { deleted: true });
           return;
@@ -880,11 +914,11 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'projectId is required');
           return;
         }
-        const fields = db
-          .prepare('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC')
-          .all(projectId)
-          .map(parseFieldRow);
-        sendJson(res, 200, { fields });
+        const fieldRows = await db.all(
+          'SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC',
+          projectId
+        );
+        sendJson(res, 200, { fields: fieldRows.map(parseFieldRow) });
         return;
       }
 
@@ -925,14 +959,15 @@ function createAppServer(options = {}) {
           return;
         }
 
-        const created = withUndoCheckpoint(db, projectId, `Add form field: ${label}`, () => {
-          const maxOrder = db
-            .prepare('SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM registration_fields WHERE project_id = ?')
-            .get(projectId).max_order;
-          const info = db.prepare(`
-            INSERT INTO registration_fields (project_id, label, field_type, placeholder, options_json, min_value, max_value, required, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(
+        const created = await withUndoCheckpoint(db, projectId, `Add form field: ${label}`, async () => {
+          const maxOrderRow = await db.get(
+            'SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM registration_fields WHERE project_id = ?',
+            projectId
+          );
+          const maxOrder = Number(maxOrderRow?.max_order || 0);
+          const info = await db.run(
+            `INSERT INTO registration_fields (project_id, label, field_type, placeholder, options_json, min_value, max_value, required, sort_order)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             projectId,
             label,
             fieldType,
@@ -943,7 +978,7 @@ function createAppServer(options = {}) {
             body.required === false || body.required === 0 ? 0 : 1,
             maxOrder + 1
           );
-          return parseFieldRow(db.prepare('SELECT * FROM registration_fields WHERE id = ?').get(info.lastInsertRowid));
+          return parseFieldRow(await db.get('SELECT * FROM registration_fields WHERE id = ?', info.lastInsertRowid));
         });
         sendJson(res, 201, { field: created });
         return;
@@ -952,7 +987,7 @@ function createAppServer(options = {}) {
       const regFieldMatch = /^\/api\/registration-fields\/(\d+)$/.exec(pathname);
       if (regFieldMatch) {
         const fieldId = Number(regFieldMatch[1]);
-        const existing = db.prepare('SELECT * FROM registration_fields WHERE id = ?').get(fieldId);
+        const existing = await db.get('SELECT * FROM registration_fields WHERE id = ?', fieldId);
         if (!existing) {
           sendError(res, 404, 'Registration field not found');
           return;
@@ -960,25 +995,27 @@ function createAppServer(options = {}) {
         if (method === 'PATCH' || method === 'PUT') {
           const body = await readJsonBody(req);
           if (body.move === 'UP' || body.move === 'DOWN') {
-            const ordered = db
-              .prepare('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC')
-              .all(existing.project_id);
+            const ordered = await db.all(
+              'SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC',
+              existing.project_id
+            );
             const idx = ordered.findIndex((f) => f.id === fieldId);
             const swapIdx = body.move === 'UP' ? idx - 1 : idx + 1;
             if (idx !== -1 && swapIdx >= 0 && swapIdx < ordered.length) {
-              withUndoCheckpoint(db, existing.project_id, `Reorder field: ${existing.label}`, () => {
+              await withUndoCheckpoint(db, existing.project_id, `Reorder field: ${existing.label}`, async () => {
                 const temp = ordered[idx];
                 ordered[idx] = ordered[swapIdx];
                 ordered[swapIdx] = temp;
-                const updateOrder = db.prepare('UPDATE registration_fields SET sort_order = ? WHERE id = ?');
-                ordered.forEach((f, i) => updateOrder.run(i + 1, f.id));
+                for (let i = 0; i < ordered.length; i += 1) {
+                  await db.run('UPDATE registration_fields SET sort_order = ? WHERE id = ?', i + 1, ordered[i].id);
+                }
               });
             }
-            const fields = db
-              .prepare('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC')
-              .all(existing.project_id)
-              .map(parseFieldRow);
-            sendJson(res, 200, { fields });
+            const fieldRows = await db.all(
+              'SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC',
+              existing.project_id
+            );
+            sendJson(res, 200, { fields: fieldRows.map(parseFieldRow) });
             return;
           }
 
@@ -1018,12 +1055,11 @@ function createAppServer(options = {}) {
             return;
           }
 
-          const updated = withUndoCheckpoint(db, existing.project_id, `Update field: ${nextLabel}`, () => {
-            db.prepare(`
-              UPDATE registration_fields
-              SET label = ?, field_type = ?, placeholder = ?, options_json = ?, min_value = ?, max_value = ?, required = ?
-              WHERE id = ?
-            `).run(
+          const updated = await withUndoCheckpoint(db, existing.project_id, `Update field: ${nextLabel}`, async () => {
+            await db.run(
+              `UPDATE registration_fields
+               SET label = ?, field_type = ?, placeholder = ?, options_json = ?, min_value = ?, max_value = ?, required = ?
+               WHERE id = ?`,
               nextLabel,
               nextType,
               body.placeholder !== undefined ? String(body.placeholder).trim() : existing.placeholder,
@@ -1033,14 +1069,14 @@ function createAppServer(options = {}) {
               body.required !== undefined ? (body.required ? 1 : 0) : existing.required,
               fieldId
             );
-            return parseFieldRow(db.prepare('SELECT * FROM registration_fields WHERE id = ?').get(fieldId));
+            return parseFieldRow(await db.get('SELECT * FROM registration_fields WHERE id = ?', fieldId));
           });
           sendJson(res, 200, { field: updated });
           return;
         }
         if (method === 'DELETE') {
-          withUndoCheckpoint(db, existing.project_id, `Delete form field: ${existing.label}`, () => {
-            db.prepare('DELETE FROM registration_fields WHERE id = ?').run(fieldId);
+          await withUndoCheckpoint(db, existing.project_id, `Delete form field: ${existing.label}`, async () => {
+            await db.run('DELETE FROM registration_fields WHERE id = ?', fieldId);
           });
           sendJson(res, 200, { deleted: true });
           return;
@@ -1050,26 +1086,28 @@ function createAppServer(options = {}) {
       // Projects (Start / Project Type Screen)
       if (method === 'GET' && pathname === '/api/projects') {
         const projects = currentAdmin && currentAdmin.role === 'EVENT_ADMIN' && currentAdmin.project_id
-          ? db.prepare(`
-              SELECT p.*,
-                (SELECT COUNT(*) FROM events e WHERE e.project_id = p.id) AS event_count,
-                (SELECT COUNT(*) FROM registrations r WHERE r.project_id = p.id) AS registration_count
-              FROM projects p
-              WHERE p.id = ?
-              ORDER BY p.id DESC
-            `).all(currentAdmin.project_id)
-          : db.prepare(`
-              SELECT p.*,
-                (SELECT COUNT(*) FROM events e WHERE e.project_id = p.id) AS event_count,
-                (SELECT COUNT(*) FROM registrations r WHERE r.project_id = p.id) AS registration_count
-              FROM projects p
-              ORDER BY p.id DESC
-            `).all();
+          ? await db.all(
+              `SELECT p.*,
+                 (SELECT COUNT(*) FROM events e WHERE e.project_id = p.id) AS event_count,
+                 (SELECT COUNT(*) FROM registrations r WHERE r.project_id = p.id) AS registration_count
+               FROM projects p
+               WHERE p.id = ?
+               ORDER BY p.id DESC`,
+              currentAdmin.project_id
+            )
+          : await db.all(
+              `SELECT p.*,
+                 (SELECT COUNT(*) FROM events e WHERE e.project_id = p.id) AS event_count,
+                 (SELECT COUNT(*) FROM registrations r WHERE r.project_id = p.id) AS registration_count
+               FROM projects p
+               ORDER BY p.id DESC`
+            );
         sendJson(res, 200, {
           projects,
           storage: {
-            dataDir: path.dirname(dbPath),
-            dbPath,
+            mode: db.mode,
+            dataDir: db.mode === 'turso' ? 'Turso Cloud' : path.dirname(dbPath),
+            dbPath: db.mode === 'turso' ? db.displayUrl : dbPath,
             exportsDir
           }
         });
@@ -1085,11 +1123,14 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'Project name is required');
           return;
         }
-        const info = db.prepare(`
-          INSERT INTO projects (name, project_type, organiser_name)
-          VALUES (?, ?, ?)
-        `).run(name, projectType, organiserName);
-        const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(info.lastInsertRowid);
+        const info = await db.run(
+          `INSERT INTO projects (name, project_type, organiser_name)
+           VALUES (?, ?, ?)`,
+          name,
+          projectType,
+          organiserName
+        );
+        const project = await db.get('SELECT * FROM projects WHERE id = ?', info.lastInsertRowid);
         sendJson(res, 201, { project });
         return;
       }
@@ -1097,12 +1138,12 @@ function createAppServer(options = {}) {
       const projectSeedMatch = /^\/api\/projects\/(\d+)\/seed-sample$/.exec(pathname);
       if (projectSeedMatch && method === 'POST') {
         const projectId = Number(projectSeedMatch[1]);
-        const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId);
+        const project = await db.get('SELECT * FROM projects WHERE id = ?', projectId);
         if (!project) {
           sendError(res, 404, 'Project not found');
           return;
         }
-        const seeded = withUndoCheckpoint(db, projectId, 'Load sample prelim events', () =>
+        const seeded = await withUndoCheckpoint(db, projectId, 'Load sample prelim events', () =>
           seedProjectSamplePrelims(db, projectId)
         );
         sendJson(res, 200, { seeded });
@@ -1112,7 +1153,7 @@ function createAppServer(options = {}) {
       const projectUndoMatch = /^\/api\/projects\/(\d+)\/undo$/.exec(pathname);
       if (projectUndoMatch && method === 'POST') {
         const projectId = Number(projectUndoMatch[1]);
-        const result = performUndo(db, projectId);
+        const result = await performUndo(db, projectId);
         if (!result) {
           sendError(res, 400, 'Nothing to undo');
           return;
@@ -1124,7 +1165,7 @@ function createAppServer(options = {}) {
       const projectRedoMatch = /^\/api\/projects\/(\d+)\/redo$/.exec(pathname);
       if (projectRedoMatch && method === 'POST') {
         const projectId = Number(projectRedoMatch[1]);
-        const result = performRedo(db, projectId);
+        const result = await performRedo(db, projectId);
         if (!result) {
           sendError(res, 400, 'Nothing to redo');
           return;
@@ -1136,7 +1177,7 @@ function createAppServer(options = {}) {
       const projectMatch = /^\/api\/projects\/(\d+)$/.exec(pathname);
       if (projectMatch) {
         const projectId = Number(projectMatch[1]);
-        const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId);
+        const project = await db.get('SELECT * FROM projects WHERE id = ?', projectId);
         if (!project) {
           sendError(res, 404, 'Project not found');
           return;
@@ -1146,8 +1187,8 @@ function createAppServer(options = {}) {
           return;
         }
         if (method === 'DELETE') {
-          db.prepare('DELETE FROM admins WHERE project_id = ?').run(projectId);
-          db.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
+          await db.run('DELETE FROM admins WHERE project_id = ?', projectId);
+          await db.run('DELETE FROM projects WHERE id = ?', projectId);
           sendJson(res, 200, { deleted: true });
           return;
         }
@@ -1160,39 +1201,61 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'projectId is required');
           return;
         }
-        const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId);
+        const project = await db.get('SELECT * FROM projects WHERE id = ?', projectId);
         if (!project) {
           sendError(res, 404, 'Project not found');
           return;
         }
+        const [
+          totalEventsRow,
+          liveEventsRow,
+          totalCollegesRow,
+          totalRegistrationsRow,
+          checkedInRow,
+          scoredRow,
+          qualifiedRow,
+          eventsSummary,
+          historyStatus
+        ] = await Promise.all([
+          db.get('SELECT COUNT(*) AS count FROM events WHERE project_id = ?', projectId),
+          db.get("SELECT COUNT(*) AS count FROM events WHERE project_id = ? AND status = 'PRELIMS_LIVE'", projectId),
+          db.get('SELECT COUNT(*) AS count FROM colleges WHERE project_id = ?', projectId),
+          db.get('SELECT COUNT(*) AS count FROM registrations WHERE project_id = ?', projectId),
+          db.get("SELECT COUNT(*) AS count FROM registrations WHERE project_id = ? AND checkin_status = 'CHECKED_IN'", projectId),
+          db.get('SELECT COUNT(*) AS count FROM registrations WHERE project_id = ? AND prelim_score IS NOT NULL', projectId),
+          db.get("SELECT COUNT(*) AS count FROM registrations WHERE project_id = ? AND qualification_status = 'QUALIFIED'", projectId),
+          db.all(
+            `SELECT e.*,
+               (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id) AS registered_count,
+               (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.checkin_status = 'CHECKED_IN') AS checked_in_count,
+               (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.prelim_score IS NOT NULL) AS scored_count,
+               (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.qualification_status = 'QUALIFIED') AS qualified_count,
+               (SELECT COUNT(*) FROM quiz_questions q WHERE q.event_id = e.id) AS question_count
+             FROM events e
+             WHERE e.project_id = ?
+             ORDER BY e.id ASC`,
+            projectId
+          ),
+          getHistoryStatus(db, projectId)
+        ]);
         const stats = {
-          totalEvents: db.prepare('SELECT COUNT(*) AS count FROM events WHERE project_id = ?').get(projectId).count,
-          liveEvents: db.prepare("SELECT COUNT(*) AS count FROM events WHERE project_id = ? AND status = 'PRELIMS_LIVE'").get(projectId).count,
-          totalColleges: db.prepare('SELECT COUNT(*) AS count FROM colleges WHERE project_id = ?').get(projectId).count,
-          totalRegistrations: db.prepare('SELECT COUNT(*) AS count FROM registrations WHERE project_id = ?').get(projectId).count,
-          checkedIn: db.prepare("SELECT COUNT(*) AS count FROM registrations WHERE project_id = ? AND checkin_status = 'CHECKED_IN'").get(projectId).count,
-          scored: db.prepare('SELECT COUNT(*) AS count FROM registrations WHERE project_id = ? AND prelim_score IS NOT NULL').get(projectId).count,
-          qualified: db.prepare("SELECT COUNT(*) AS count FROM registrations WHERE project_id = ? AND qualification_status = 'QUALIFIED'").get(projectId).count
+          totalEvents: Number(totalEventsRow?.count || 0),
+          liveEvents: Number(liveEventsRow?.count || 0),
+          totalColleges: Number(totalCollegesRow?.count || 0),
+          totalRegistrations: Number(totalRegistrationsRow?.count || 0),
+          checkedIn: Number(checkedInRow?.count || 0),
+          scored: Number(scoredRow?.count || 0),
+          qualified: Number(qualifiedRow?.count || 0)
         };
-        const eventsSummary = db.prepare(`
-          SELECT e.*,
-            (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id) AS registered_count,
-            (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.checkin_status = 'CHECKED_IN') AS checked_in_count,
-            (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.prelim_score IS NOT NULL) AS scored_count,
-            (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.qualification_status = 'QUALIFIED') AS qualified_count,
-            (SELECT COUNT(*) FROM quiz_questions q WHERE q.event_id = e.id) AS question_count
-          FROM events e
-          WHERE e.project_id = ?
-          ORDER BY e.id ASC
-        `).all(projectId);
         sendJson(res, 200, {
           project,
           stats,
           events: eventsSummary,
-          history: getHistoryStatus(db, projectId),
+          history: historyStatus,
           storage: {
-            dataDir: path.dirname(dbPath),
-            dbPath,
+            mode: db.mode,
+            dataDir: db.mode === 'turso' ? 'Turso Cloud' : path.dirname(dbPath),
+            dbPath: db.mode === 'turso' ? db.displayUrl : dbPath,
             exportsDir
           }
         });
@@ -1206,16 +1269,17 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'projectId is required');
           return;
         }
-        const events = db.prepare(`
-          SELECT e.*,
-            (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id) AS registered_count,
-            (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.checkin_status = 'CHECKED_IN') AS checked_in_count,
-            (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.qualification_status = 'QUALIFIED') AS qualified_count,
-            (SELECT COUNT(*) FROM quiz_questions q WHERE q.event_id = e.id) AS question_count
-          FROM events e
-          WHERE e.project_id = ?
-          ORDER BY e.id ASC
-        `).all(projectId);
+        const events = await db.all(
+          `SELECT e.*,
+             (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id) AS registered_count,
+             (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.checkin_status = 'CHECKED_IN') AS checked_in_count,
+             (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.qualification_status = 'QUALIFIED') AS qualified_count,
+             (SELECT COUNT(*) FROM quiz_questions q WHERE q.event_id = e.id) AS question_count
+           FROM events e
+           WHERE e.project_id = ?
+           ORDER BY e.id ASC`,
+          projectId
+        );
         sendJson(res, 200, { events });
         return;
       }
@@ -1259,12 +1323,11 @@ function createAppServer(options = {}) {
           sendError(res, 400, bounds.error);
           return;
         }
-        const code = generateUniqueEventCode(db, projectId, name, body.code);
-        const created = withUndoCheckpoint(db, projectId, `Create event ${code}`, () => {
-          const info = db.prepare(`
-            INSERT INTO events (project_id, code, name, category, prelim_mode, team_size, min_team_size, max_team_size, prelim_datetime, venue, max_score, qualifiers_limit, quiz_duration_minutes, rules, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(
+        const code = await generateUniqueEventCode(db, projectId, name, body.code);
+        const created = await withUndoCheckpoint(db, projectId, `Create event ${code}`, async () => {
+          const info = await db.run(
+            `INSERT INTO events (project_id, code, name, category, prelim_mode, team_size, min_team_size, max_team_size, prelim_datetime, venue, max_score, qualifiers_limit, quiz_duration_minutes, rules, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             projectId,
             code,
             name,
@@ -1281,19 +1344,24 @@ function createAppServer(options = {}) {
             String(body.rules || '').trim(),
             ['UPCOMING', 'PRELIMS_LIVE', 'PRELIMS_COMPLETED'].includes(body.status) ? body.status : 'UPCOMING'
           );
-          return db.prepare('SELECT * FROM events WHERE id = ?').get(info.lastInsertRowid);
+          return db.get('SELECT * FROM events WHERE id = ?', info.lastInsertRowid);
         });
         sendJson(res, 201, { event: created });
         return;
       }
 
-      const saveEventTeamBounds = (existing, body) => {
+      const saveEventTeamBounds = async (existing, body) => {
         const bounds = parseEventTeamBounds(body, existing);
         if (bounds.error) return { error: bounds.error };
-        const updated = withUndoCheckpoint(db, existing.project_id, `Update team size ${existing.code}`, () => {
-          db.prepare('UPDATE events SET team_size = ?, min_team_size = ?, max_team_size = ? WHERE id = ?')
-            .run(bounds.maxTeam, bounds.minTeam, bounds.maxTeam, existing.id);
-          return db.prepare('SELECT * FROM events WHERE id = ?').get(existing.id);
+        const updated = await withUndoCheckpoint(db, existing.project_id, `Update team size ${existing.code}`, async () => {
+          await db.run(
+            'UPDATE events SET team_size = ?, min_team_size = ?, max_team_size = ? WHERE id = ?',
+            bounds.maxTeam,
+            bounds.minTeam,
+            bounds.maxTeam,
+            existing.id
+          );
+          return db.get('SELECT * FROM events WHERE id = ?', existing.id);
         });
         return { event: updated };
       };
@@ -1301,7 +1369,7 @@ function createAppServer(options = {}) {
       const eventTeamSizeMatch = /^\/api\/events\/(\d+)\/team-size$/.exec(pathname);
       if (eventTeamSizeMatch && (method === 'PATCH' || method === 'PUT')) {
         const eventId = Number(eventTeamSizeMatch[1]);
-        const existing = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+        const existing = await db.get('SELECT * FROM events WHERE id = ?', eventId);
         if (!existing) {
           sendError(res, 404, 'Event not found');
           return;
@@ -1311,7 +1379,7 @@ function createAppServer(options = {}) {
           return;
         }
         const body = await readJsonBody(req);
-        const result = saveEventTeamBounds(existing, body);
+        const result = await saveEventTeamBounds(existing, body);
         if (result.error) {
           sendError(res, 400, result.error);
           return;
@@ -1323,7 +1391,7 @@ function createAppServer(options = {}) {
       const eventMatch = /^\/api\/events\/(\d+)$/.exec(pathname);
       if (eventMatch) {
         const eventId = Number(eventMatch[1]);
-        const existing = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+        const existing = await db.get('SELECT * FROM events WHERE id = ?', eventId);
         if (!existing) {
           sendError(res, 404, 'Event not found');
           return;
@@ -1335,7 +1403,7 @@ function createAppServer(options = {}) {
               sendError(res, 403, 'Event Admin can only edit team size for their assigned event');
               return;
             }
-            const result = saveEventTeamBounds(existing, body);
+            const result = await saveEventTeamBounds(existing, body);
             if (result.error) {
               sendError(res, 400, result.error);
               return;
@@ -1350,14 +1418,13 @@ function createAppServer(options = {}) {
             sendError(res, 400, bounds.error);
             return;
           }
-          const updated = withUndoCheckpoint(db, existing.project_id, `Update event ${existing.code}`, () => {
-            db.prepare(`
-              UPDATE events
-              SET code = ?, name = ?, category = ?, prelim_mode = ?, team_size = ?,
-                  min_team_size = ?, max_team_size = ?, prelim_datetime = ?, venue = ?,
-                  max_score = ?, qualifiers_limit = ?, quiz_duration_minutes = ?, rules = ?, status = ?
-              WHERE id = ?
-            `).run(
+          const updated = await withUndoCheckpoint(db, existing.project_id, `Update event ${existing.code}`, async () => {
+            await db.run(
+              `UPDATE events
+               SET code = ?, name = ?, category = ?, prelim_mode = ?, team_size = ?,
+                   min_team_size = ?, max_team_size = ?, prelim_datetime = ?, venue = ?,
+                   max_score = ?, qualifiers_limit = ?, quiz_duration_minutes = ?, rules = ?, status = ?
+               WHERE id = ?`,
               nextCode,
               nextName,
               String(body.category ?? existing.category).trim(),
@@ -1374,15 +1441,15 @@ function createAppServer(options = {}) {
               ['UPCOMING', 'PRELIMS_LIVE', 'PRELIMS_COMPLETED'].includes(body.status) ? body.status : existing.status,
               eventId
             );
-            return db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+            return db.get('SELECT * FROM events WHERE id = ?', eventId);
           });
           sendJson(res, 200, { event: updated });
           return;
         }
         if (method === 'DELETE') {
-          withUndoCheckpoint(db, existing.project_id, `Delete event ${existing.code}`, () => {
-            db.prepare('DELETE FROM admins WHERE event_id = ?').run(eventId);
-            db.prepare('DELETE FROM events WHERE id = ?').run(eventId);
+          await withUndoCheckpoint(db, existing.project_id, `Delete event ${existing.code}`, async () => {
+            await db.run('DELETE FROM admins WHERE event_id = ?', eventId);
+            await db.run('DELETE FROM events WHERE id = ?', eventId);
           });
           sendJson(res, 200, { deleted: true });
           return;
@@ -1393,7 +1460,7 @@ function createAppServer(options = {}) {
       const eventParticipantsMatch = /^\/api\/events\/(\d+)\/participants$/.exec(pathname);
       if (eventParticipantsMatch && method === 'GET') {
         const eventId = Number(eventParticipantsMatch[1]);
-        const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+        const event = await db.get('SELECT * FROM events WHERE id = ?', eventId);
         if (!event) {
           sendError(res, 404, 'Event not found');
           return;
@@ -1403,10 +1470,11 @@ function createAppServer(options = {}) {
           return;
         }
         const search = String(parsedUrl.searchParams.get('search') || '').trim();
-        const fields = db
-          .prepare('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC')
-          .all(event.project_id)
-          .map(parseFieldRow);
+        const fieldRows = await db.all(
+          'SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC',
+          event.project_id
+        );
+        const fields = fieldRows.map(parseFieldRow);
         const conditions = ['r.project_id = ?', '(r.event_id = ? OR r.event_id IS NULL)'];
         const params = [eventId, eventId, eventId, event.project_id, eventId];
         if (search) {
@@ -1414,25 +1482,27 @@ function createAppServer(options = {}) {
           conditions.push('(r.lot_number LIKE ? OR r.participant_name LIKE ? OR r.team_members LIKE ? OR COALESCE(c.name, \'\') LIKE ? OR r.custom_answers_json LIKE ?)');
           params.push(like, like, like, like, like);
         }
-        const participants = db.prepare(`
-          SELECT r.*, e.name AS event_name, e.code AS event_code,
-                 c.name AS college_name, c.short_code AS college_code,
-                 COALESCE(
-                   ea.status,
-                   CASE
-                     WHEN r.event_id = ? AND r.checkin_status = 'CHECKED_IN' THEN 'PRESENT'
-                     WHEN r.event_id = ? AND r.checkin_status = 'ABSENT' THEN 'ABSENT'
-                     ELSE 'REGISTERED'
-                   END
-                 ) AS attendance_status,
-                 ea.updated_at AS attendance_updated_at
-          FROM registrations r
-          LEFT JOIN events e ON e.id = r.event_id
-          LEFT JOIN colleges c ON c.id = r.college_id
-          LEFT JOIN event_attendance ea ON ea.event_id = ? AND ea.registration_id = r.id
-          WHERE ${conditions.join(' AND ')}
-          ORDER BY r.id ASC
-        `).all(...params).map(hydrateRegistration);
+        const participantRows = await db.all(
+          `SELECT r.*, e.name AS event_name, e.code AS event_code,
+                  c.name AS college_name, c.short_code AS college_code,
+                  COALESCE(
+                    ea.status,
+                    CASE
+                      WHEN r.event_id = ? AND r.checkin_status = 'CHECKED_IN' THEN 'PRESENT'
+                      WHEN r.event_id = ? AND r.checkin_status = 'ABSENT' THEN 'ABSENT'
+                      ELSE 'REGISTERED'
+                    END
+                  ) AS attendance_status,
+                  ea.updated_at AS attendance_updated_at
+           FROM registrations r
+           LEFT JOIN events e ON e.id = r.event_id
+           LEFT JOIN colleges c ON c.id = r.college_id
+           LEFT JOIN event_attendance ea ON ea.event_id = ? AND ea.registration_id = r.id
+           WHERE ${conditions.join(' AND ')}
+           ORDER BY r.id ASC`,
+          ...params
+        );
+        const participants = participantRows.map(hydrateRegistration);
 
         const counts = { total: participants.length, present: 0, absent: 0, registered: 0 };
         for (const p of participants) {
@@ -1447,7 +1517,7 @@ function createAppServer(options = {}) {
       const eventAttendanceMatch = /^\/api\/events\/(\d+)\/attendance$/.exec(pathname);
       if (eventAttendanceMatch && (method === 'POST' || method === 'PATCH' || method === 'PUT')) {
         const eventId = Number(eventAttendanceMatch[1]);
-        const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+        const event = await db.get('SELECT * FROM events WHERE id = ?', eventId);
         if (!event) {
           sendError(res, 404, 'Event not found');
           return;
@@ -1463,46 +1533,52 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'registration_id and valid status (REGISTERED, PRESENT, ABSENT) are required');
           return;
         }
-        const reg = db.prepare('SELECT * FROM registrations WHERE id = ? AND project_id = ?').get(regId, event.project_id);
+        const reg = await db.get('SELECT * FROM registrations WHERE id = ? AND project_id = ?', regId, event.project_id);
         if (!reg || (reg.event_id !== null && Number(reg.event_id) !== eventId)) {
           sendError(res, 404, 'Participant registration not found for this event');
           return;
         }
 
         const actor = currentAdmin ? currentAdmin.username : 'Owner';
-        withUndoCheckpoint(db, event.project_id, `Attendance ${reg.lot_number} (${event.code})`, () => {
-          db.prepare(`
-            INSERT INTO event_attendance (project_id, event_id, registration_id, status, updated_by, updated_at)
-            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(event_id, registration_id) DO UPDATE SET
-              status = excluded.status,
-              updated_by = excluded.updated_by,
-              updated_at = CURRENT_TIMESTAMP
-          `).run(event.project_id, eventId, regId, status, actor);
+        await withUndoCheckpoint(db, event.project_id, `Attendance ${reg.lot_number} (${event.code})`, async () => {
+          await db.run(
+            `INSERT INTO event_attendance (project_id, event_id, registration_id, status, updated_by, updated_at)
+             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(event_id, registration_id) DO UPDATE SET
+               status = excluded.status,
+               updated_by = excluded.updated_by,
+               updated_at = CURRENT_TIMESTAMP`,
+            event.project_id,
+            eventId,
+            regId,
+            status,
+            actor
+          );
 
           if (reg.event_id !== null && Number(reg.event_id) === eventId) {
             const mappedCheckin = status === 'PRESENT' ? 'CHECKED_IN' : (status === 'ABSENT' ? 'ABSENT' : 'REGISTERED');
-            db.prepare('UPDATE registrations SET checkin_status = ? WHERE id = ?').run(mappedCheckin, regId);
+            await db.run('UPDATE registrations SET checkin_status = ? WHERE id = ?', mappedCheckin, regId);
           }
         });
         sendJson(res, 200, { updated: true, event_id: eventId, registration_id: regId, status });
         return;
       }
 
-      const getRoundWithCounts = (roundId) => db.prepare(`
-        SELECT r.*,
-          (SELECT COUNT(*) FROM quiz_questions q WHERE q.round_id = r.id) AS question_count,
-          (SELECT COUNT(*) FROM round_scores rs WHERE rs.round_id = r.id AND rs.score IS NOT NULL) AS scored_count,
-          (SELECT COUNT(*) FROM round_scores rs WHERE rs.round_id = r.id AND rs.selection_status = 'SELECTED') AS selected_count
-        FROM event_rounds r
-        WHERE r.id = ?
-      `).get(roundId);
+      const getRoundWithCounts = async (roundId) => db.get(
+        `SELECT r.*,
+           (SELECT COUNT(*) FROM quiz_questions q WHERE q.round_id = r.id) AS question_count,
+           (SELECT COUNT(*) FROM round_scores rs WHERE rs.round_id = r.id AND rs.score IS NOT NULL) AS scored_count,
+           (SELECT COUNT(*) FROM round_scores rs WHERE rs.round_id = r.id AND rs.selection_status = 'SELECTED') AS selected_count
+         FROM event_rounds r
+         WHERE r.id = ?`,
+        roundId
+      );
 
       // Event Rounds (Online with Shuffled Questions/Options or Paper with Team Mark Entry)
       const eventRoundsMatch = /^\/api\/events\/(\d+)\/rounds$/.exec(pathname);
       if (eventRoundsMatch) {
         const eventId = Number(eventRoundsMatch[1]);
-        const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+        const event = await db.get('SELECT * FROM events WHERE id = ?', eventId);
         if (!event) {
           sendError(res, 404, 'Event not found');
           return;
@@ -1512,15 +1588,16 @@ function createAppServer(options = {}) {
           return;
         }
         if (method === 'GET') {
-          const rounds = db.prepare(`
-            SELECT r.*,
-              (SELECT COUNT(*) FROM quiz_questions q WHERE q.round_id = r.id) AS question_count,
-              (SELECT COUNT(*) FROM round_scores rs WHERE rs.round_id = r.id AND rs.score IS NOT NULL) AS scored_count,
-              (SELECT COUNT(*) FROM round_scores rs WHERE rs.round_id = r.id AND rs.selection_status = 'SELECTED') AS selected_count
-            FROM event_rounds r
-            WHERE r.event_id = ?
-            ORDER BY r.sort_order ASC, r.id ASC
-          `).all(eventId);
+          const rounds = await db.all(
+            `SELECT r.*,
+               (SELECT COUNT(*) FROM quiz_questions q WHERE q.round_id = r.id) AS question_count,
+               (SELECT COUNT(*) FROM round_scores rs WHERE rs.round_id = r.id AND rs.score IS NOT NULL) AS scored_count,
+               (SELECT COUNT(*) FROM round_scores rs WHERE rs.round_id = r.id AND rs.selection_status = 'SELECTED') AS selected_count
+             FROM event_rounds r
+             WHERE r.event_id = ?
+             ORDER BY r.sort_order ASC, r.id ASC`,
+            eventId
+          );
           sendJson(res, 200, { event, rounds });
           return;
         }
@@ -1539,13 +1616,24 @@ function createAppServer(options = {}) {
           const shuffleOpt = body.shuffle_options === false || body.shuffle_options === 0 ? 0 : 1;
           const duration = Math.max(1, Number(body.duration_minutes || 15) || 15);
           const maxScore = Math.max(1, Number(body.max_score || 100) || 100);
-          const sortOrder = db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS nextOrder FROM event_rounds WHERE event_id = ?').get(eventId).nextOrder;
+          const sortOrderRow = await db.get('SELECT COALESCE(MAX(sort_order), -1) + 1 AS nextOrder FROM event_rounds WHERE event_id = ?', eventId);
+          const sortOrder = Number(sortOrderRow?.nextOrder || 0);
 
-          const round = withUndoCheckpoint(db, event.project_id, `Add round: ${name} (${event.code})`, () => {
-            const info = db.prepare(`
-              INSERT INTO event_rounds (project_id, event_id, name, mode, status, shuffle_questions, shuffle_options, duration_minutes, max_score, sort_order)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).run(event.project_id, eventId, name, mode, status, shuffleQ, shuffleOpt, duration, maxScore, sortOrder);
+          const round = await withUndoCheckpoint(db, event.project_id, `Add round: ${name} (${event.code})`, async () => {
+            const info = await db.run(
+              `INSERT INTO event_rounds (project_id, event_id, name, mode, status, shuffle_questions, shuffle_options, duration_minutes, max_score, sort_order)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              event.project_id,
+              eventId,
+              name,
+              mode,
+              status,
+              shuffleQ,
+              shuffleOpt,
+              duration,
+              maxScore,
+              sortOrder
+            );
             return getRoundWithCounts(info.lastInsertRowid);
           });
           sendJson(res, 201, { round });
@@ -1556,7 +1644,7 @@ function createAppServer(options = {}) {
       const roundStatusMatch = /^\/api\/rounds\/(\d+)\/status$/.exec(pathname);
       if (roundStatusMatch && (method === 'PATCH' || method === 'POST' || method === 'PUT')) {
         const roundId = Number(roundStatusMatch[1]);
-        const round = db.prepare('SELECT * FROM event_rounds WHERE id = ?').get(roundId);
+        const round = await db.get('SELECT * FROM event_rounds WHERE id = ?', roundId);
         if (!round) {
           sendError(res, 404, 'Round not found');
           return;
@@ -1576,12 +1664,15 @@ function createAppServer(options = {}) {
           return;
         }
         const actionVerb = nextStatus === 'RUNNING' ? 'Start' : (nextStatus === 'STOPPED' ? 'Stop' : 'Reset');
-        const updated = withUndoCheckpoint(db, round.project_id, `${actionVerb} round: ${round.name}`, () => {
+        const updated = await withUndoCheckpoint(db, round.project_id, `${actionVerb} round: ${round.name}`, async () => {
           if (nextStatus === 'RUNNING') {
-            db.prepare("UPDATE event_rounds SET status = 'STOPPED' WHERE event_id = ? AND id != ? AND status = 'RUNNING'")
-              .run(round.event_id, roundId);
+            await db.run(
+              "UPDATE event_rounds SET status = 'STOPPED' WHERE event_id = ? AND id != ? AND status = 'RUNNING'",
+              round.event_id,
+              roundId
+            );
           }
-          db.prepare('UPDATE event_rounds SET status = ? WHERE id = ?').run(nextStatus, roundId);
+          await db.run('UPDATE event_rounds SET status = ? WHERE id = ?', nextStatus, roundId);
           return getRoundWithCounts(roundId);
         });
         sendJson(res, 200, { round: updated });
@@ -1591,7 +1682,7 @@ function createAppServer(options = {}) {
       const roundSelectionMatch = /^\/api\/rounds\/(\d+)\/selection$/.exec(pathname);
       if (roundSelectionMatch && (method === 'PATCH' || method === 'POST' || method === 'PUT')) {
         const roundId = Number(roundSelectionMatch[1]);
-        const round = db.prepare('SELECT * FROM event_rounds WHERE id = ?').get(roundId);
+        const round = await db.get('SELECT * FROM event_rounds WHERE id = ?', roundId);
         if (!round) {
           sendError(res, 404, 'Round not found');
           return;
@@ -1607,21 +1698,27 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'registration_id and valid selection_status (PENDING, SELECTED, REJECTED) are required');
           return;
         }
-        const reg = db.prepare('SELECT id, event_id FROM registrations WHERE id = ? AND project_id = ?').get(regId, round.project_id);
+        const reg = await db.get('SELECT id, event_id FROM registrations WHERE id = ? AND project_id = ?', regId, round.project_id);
         if (!reg || (reg.event_id !== null && Number(reg.event_id) !== Number(round.event_id))) {
           sendError(res, 404, 'Participant registration not found for this event');
           return;
         }
         const actor = currentAdmin ? currentAdmin.username : 'Owner';
-        withUndoCheckpoint(db, round.project_id, `Team selection (${round.name})`, () => {
-          db.prepare(`
-            INSERT INTO round_scores (project_id, event_id, round_id, registration_id, selection_status, updated_by, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(round_id, registration_id) DO UPDATE SET
-              selection_status = excluded.selection_status,
-              updated_by = excluded.updated_by,
-              updated_at = CURRENT_TIMESTAMP
-          `).run(round.project_id, round.event_id, roundId, regId, selStatus, actor);
+        await withUndoCheckpoint(db, round.project_id, `Team selection (${round.name})`, async () => {
+          await db.run(
+            `INSERT INTO round_scores (project_id, event_id, round_id, registration_id, selection_status, updated_by, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(round_id, registration_id) DO UPDATE SET
+               selection_status = excluded.selection_status,
+               updated_by = excluded.updated_by,
+               updated_at = CURRENT_TIMESTAMP`,
+            round.project_id,
+            round.event_id,
+            roundId,
+            regId,
+            selStatus,
+            actor
+          );
         });
         sendJson(res, 200, { updated: true, round_id: roundId, registration_id: regId, selection_status: selStatus });
         return;
@@ -1630,7 +1727,7 @@ function createAppServer(options = {}) {
       const roundItemMatch = /^\/api\/rounds\/(\d+)$/.exec(pathname);
       if (roundItemMatch) {
         const roundId = Number(roundItemMatch[1]);
-        const round = db.prepare('SELECT * FROM event_rounds WHERE id = ?').get(roundId);
+        const round = await db.get('SELECT * FROM event_rounds WHERE id = ?', roundId);
         if (!round) {
           sendError(res, 404, 'Round not found');
           return;
@@ -1659,20 +1756,28 @@ function createAppServer(options = {}) {
           const nextDuration = Math.max(1, Number(body.duration_minutes ?? round.duration_minutes) || round.duration_minutes);
           const nextMax = Math.max(1, Number(body.max_score ?? round.max_score) || round.max_score);
 
-          const updated = withUndoCheckpoint(db, round.project_id, `Update round: ${nextName}`, () => {
-            db.prepare(`
-              UPDATE event_rounds
-              SET name = ?, mode = ?, status = ?, shuffle_questions = ?, shuffle_options = ?, duration_minutes = ?, max_score = ?
-              WHERE id = ?
-            `).run(nextName, nextMode, nextStatus, nextShuffleQ, nextShuffleOpt, nextDuration, nextMax, roundId);
+          const updated = await withUndoCheckpoint(db, round.project_id, `Update round: ${nextName}`, async () => {
+            await db.run(
+              `UPDATE event_rounds
+               SET name = ?, mode = ?, status = ?, shuffle_questions = ?, shuffle_options = ?, duration_minutes = ?, max_score = ?
+               WHERE id = ?`,
+              nextName,
+              nextMode,
+              nextStatus,
+              nextShuffleQ,
+              nextShuffleOpt,
+              nextDuration,
+              nextMax,
+              roundId
+            );
             return getRoundWithCounts(roundId);
           });
           sendJson(res, 200, { round: updated });
           return;
         }
         if (method === 'DELETE') {
-          withUndoCheckpoint(db, round.project_id, `Delete round: ${round.name}`, () => {
-            db.prepare('DELETE FROM event_rounds WHERE id = ?').run(roundId);
+          await withUndoCheckpoint(db, round.project_id, `Delete round: ${round.name}`, async () => {
+            await db.run('DELETE FROM event_rounds WHERE id = ?', roundId);
           });
           sendJson(res, 200, { deleted: true });
           return;
@@ -1682,7 +1787,7 @@ function createAppServer(options = {}) {
       const roundScoresMatch = /^\/api\/rounds\/(\d+)\/scores$/.exec(pathname);
       if (roundScoresMatch) {
         const roundId = Number(roundScoresMatch[1]);
-        const round = db.prepare('SELECT * FROM event_rounds WHERE id = ?').get(roundId);
+        const round = await db.get('SELECT * FROM event_rounds WHERE id = ?', roundId);
         if (!round) {
           sendError(res, 404, 'Round not found');
           return;
@@ -1692,38 +1797,46 @@ function createAppServer(options = {}) {
           return;
         }
         if (method === 'GET') {
-          const fields = db
-            .prepare('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC')
-            .all(round.project_id)
-            .map(parseFieldRow);
-          const rows = db.prepare(`
-            SELECT r.*, e.name AS event_name, e.code AS event_code, c.name AS college_name,
-                   COALESCE(
-                     ea.status,
-                     CASE
-                       WHEN r.event_id = ? AND r.checkin_status = 'CHECKED_IN' THEN 'PRESENT'
-                       WHEN r.event_id = ? AND r.checkin_status = 'ABSENT' THEN 'ABSENT'
-                       ELSE 'REGISTERED'
-                     END
-                   ) AS attendance_status,
-                   rs.score AS round_score,
-                   COALESCE(rs.selection_status, 'PENDING') AS selection_status,
-                   rs.remarks AS round_remarks,
-                   rs.correct_count,
-                   rs.total_questions,
-                   rs.time_taken_seconds,
-                   rs.submitted_at
-            FROM registrations r
-            LEFT JOIN events e ON e.id = r.event_id
-            LEFT JOIN colleges c ON c.id = r.college_id
-            LEFT JOIN event_attendance ea ON ea.event_id = ? AND ea.registration_id = r.id
-            LEFT JOIN round_scores rs ON rs.round_id = ? AND rs.registration_id = r.id
-            WHERE r.project_id = ? AND (r.event_id = ? OR r.event_id IS NULL)
-            ORDER BY
-              CASE WHEN rs.score IS NULL THEN 1 ELSE 0 END ASC,
-              rs.score DESC,
-              r.id ASC
-          `).all(round.event_id, round.event_id, round.event_id, roundId, round.project_id, round.event_id).map(hydrateRegistration);
+          const fieldRows = await db.all(
+            'SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC',
+            round.project_id
+          );
+          const fields = fieldRows.map(parseFieldRow);
+          const rawRows = await db.all(
+            `SELECT r.*, e.name AS event_name, e.code AS event_code, c.name AS college_name,
+                    COALESCE(
+                      ea.status,
+                      CASE
+                        WHEN r.event_id = ? AND r.checkin_status = 'CHECKED_IN' THEN 'PRESENT'
+                        WHEN r.event_id = ? AND r.checkin_status = 'ABSENT' THEN 'ABSENT'
+                        ELSE 'REGISTERED'
+                      END
+                    ) AS attendance_status,
+                    rs.score AS round_score,
+                    COALESCE(rs.selection_status, 'PENDING') AS selection_status,
+                    rs.remarks AS round_remarks,
+                    rs.correct_count,
+                    rs.total_questions,
+                    rs.time_taken_seconds,
+                    rs.submitted_at
+             FROM registrations r
+             LEFT JOIN events e ON e.id = r.event_id
+             LEFT JOIN colleges c ON c.id = r.college_id
+             LEFT JOIN event_attendance ea ON ea.event_id = ? AND ea.registration_id = r.id
+             LEFT JOIN round_scores rs ON rs.round_id = ? AND rs.registration_id = r.id
+             WHERE r.project_id = ? AND (r.event_id = ? OR r.event_id IS NULL)
+             ORDER BY
+               CASE WHEN rs.score IS NULL THEN 1 ELSE 0 END ASC,
+               rs.score DESC,
+               r.id ASC`,
+            round.event_id,
+            round.event_id,
+            round.event_id,
+            roundId,
+            round.project_id,
+            round.event_id
+          );
+          const rows = rawRows.map(hydrateRegistration);
           sendJson(res, 200, { round, fields, scores: rows });
           return;
         }
@@ -1737,7 +1850,7 @@ function createAppServer(options = {}) {
               sendError(res, 400, 'Valid registration_id is required');
               return;
             }
-            const reg = db.prepare('SELECT id, event_id FROM registrations WHERE id = ? AND project_id = ?').get(regId, round.project_id);
+            const reg = await db.get('SELECT id, event_id FROM registrations WHERE id = ? AND project_id = ?', regId, round.project_id);
             if (!reg || (reg.event_id !== null && Number(reg.event_id) !== Number(round.event_id))) {
               sendError(res, 404, `Participant registration ${regId} not found for this event`);
               return;
@@ -1759,8 +1872,8 @@ function createAppServer(options = {}) {
           }
 
           const actor = currentAdmin ? currentAdmin.username : 'Owner';
-          withUndoCheckpoint(db, round.project_id, `Save round marks (${round.name})`, () => {
-            const upsertScore = db.prepare(`
+          await withUndoCheckpoint(db, round.project_id, `Save round marks (${round.name})`, async () => {
+            const upsertSql = `
               INSERT INTO round_scores (project_id, event_id, round_id, registration_id, score, remarks, updated_by, updated_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
               ON CONFLICT(round_id, registration_id) DO UPDATE SET
@@ -1768,9 +1881,9 @@ function createAppServer(options = {}) {
                 remarks = excluded.remarks,
                 updated_by = excluded.updated_by,
                 updated_at = CURRENT_TIMESTAMP
-            `);
+            `;
             for (const item of normalized) {
-              upsertScore.run(round.project_id, round.event_id, roundId, item.regId, item.score, item.remarks, actor);
+              await db.run(upsertSql, round.project_id, round.event_id, roundId, item.regId, item.score, item.remarks, actor);
             }
           });
           sendJson(res, 200, { saved: normalized.length });
@@ -1802,7 +1915,7 @@ function createAppServer(options = {}) {
       const eventQuestionsMatch = /^\/api\/events\/(\d+)\/questions$/.exec(pathname);
       if (eventQuestionsMatch) {
         const eventId = Number(eventQuestionsMatch[1]);
-        const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+        const event = await db.get('SELECT * FROM events WHERE id = ?', eventId);
         if (!event) {
           sendError(res, 404, 'Event not found');
           return;
@@ -1814,8 +1927,8 @@ function createAppServer(options = {}) {
         if (method === 'GET') {
           const roundIdParam = parsedUrl.searchParams.get('roundId');
           const questions = roundIdParam
-            ? db.prepare('SELECT * FROM quiz_questions WHERE event_id = ? AND round_id = ? ORDER BY id ASC').all(eventId, Number(roundIdParam))
-            : db.prepare('SELECT * FROM quiz_questions WHERE event_id = ? ORDER BY id ASC').all(eventId);
+            ? await db.all('SELECT * FROM quiz_questions WHERE event_id = ? AND round_id = ? ORDER BY id ASC', eventId, Number(roundIdParam))
+            : await db.all('SELECT * FROM quiz_questions WHERE event_id = ? ORDER BY id ASC', eventId);
           sendJson(res, 200, { event, questions });
           return;
         }
@@ -1823,7 +1936,7 @@ function createAppServer(options = {}) {
           const body = await readJsonBody(req);
           const roundId = body.round_id ? Number(body.round_id) : null;
           if (roundId) {
-            const round = db.prepare('SELECT id FROM event_rounds WHERE id = ? AND event_id = ?').get(roundId, eventId);
+            const round = await db.get('SELECT id FROM event_rounds WHERE id = ? AND event_id = ?', roundId, eventId);
             if (!round) {
               sendError(res, 404, 'Round not found for this event');
               return;
@@ -1834,12 +1947,22 @@ function createAppServer(options = {}) {
             sendError(res, 400, parsed.error);
             return;
           }
-          const question = withUndoCheckpoint(db, event.project_id, `Add preliminary question (${event.code})`, () => {
-            const info = db.prepare(`
-              INSERT INTO quiz_questions (event_id, round_id, question_type, question_text, option_a, option_b, option_c, option_d, correct_option, marks)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).run(eventId, roundId, parsed.qType, parsed.qText, parsed.optA, parsed.optB, parsed.optC, parsed.optD, parsed.correct, parsed.marks);
-            return db.prepare('SELECT * FROM quiz_questions WHERE id = ?').get(info.lastInsertRowid);
+          const question = await withUndoCheckpoint(db, event.project_id, `Add preliminary question (${event.code})`, async () => {
+            const info = await db.run(
+              `INSERT INTO quiz_questions (event_id, round_id, question_type, question_text, option_a, option_b, option_c, option_d, correct_option, marks)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              eventId,
+              roundId,
+              parsed.qType,
+              parsed.qText,
+              parsed.optA,
+              parsed.optB,
+              parsed.optC,
+              parsed.optD,
+              parsed.correct,
+              parsed.marks
+            );
+            return db.get('SELECT * FROM quiz_questions WHERE id = ?', info.lastInsertRowid);
           });
           sendJson(res, 201, { question });
           return;
@@ -1849,12 +1972,13 @@ function createAppServer(options = {}) {
       const questionMatch = /^\/api\/questions\/(\d+)$/.exec(pathname);
       if (questionMatch) {
         const qId = Number(questionMatch[1]);
-        const qRow = db.prepare(`
-          SELECT q.*, e.project_id, e.code
-          FROM quiz_questions q
-          JOIN events e ON e.id = q.event_id
-          WHERE q.id = ?
-        `).get(qId);
+        const qRow = await db.get(
+          `SELECT q.*, e.project_id, e.code
+           FROM quiz_questions q
+           JOIN events e ON e.id = q.event_id
+           WHERE q.id = ?`,
+          qId
+        );
         if (!qRow) {
           if (method === 'DELETE') {
             sendJson(res, 200, { deleted: true });
@@ -1874,20 +1998,29 @@ function createAppServer(options = {}) {
             sendError(res, 400, parsed.error);
             return;
           }
-          const updated = withUndoCheckpoint(db, qRow.project_id, `Update preliminary question (${qRow.code})`, () => {
-            db.prepare(`
-              UPDATE quiz_questions
-              SET question_type = ?, question_text = ?, option_a = ?, option_b = ?, option_c = ?, option_d = ?, correct_option = ?, marks = ?
-              WHERE id = ?
-            `).run(parsed.qType, parsed.qText, parsed.optA, parsed.optB, parsed.optC, parsed.optD, parsed.correct, parsed.marks, qId);
-            return db.prepare('SELECT * FROM quiz_questions WHERE id = ?').get(qId);
+          const updated = await withUndoCheckpoint(db, qRow.project_id, `Update preliminary question (${qRow.code})`, async () => {
+            await db.run(
+              `UPDATE quiz_questions
+               SET question_type = ?, question_text = ?, option_a = ?, option_b = ?, option_c = ?, option_d = ?, correct_option = ?, marks = ?
+               WHERE id = ?`,
+              parsed.qType,
+              parsed.qText,
+              parsed.optA,
+              parsed.optB,
+              parsed.optC,
+              parsed.optD,
+              parsed.correct,
+              parsed.marks,
+              qId
+            );
+            return db.get('SELECT * FROM quiz_questions WHERE id = ?', qId);
           });
           sendJson(res, 200, { question: updated });
           return;
         }
         if (method === 'DELETE') {
-          withUndoCheckpoint(db, qRow.project_id, `Remove preliminary question (${qRow.code})`, () => {
-            db.prepare('DELETE FROM quiz_questions WHERE id = ?').run(qId);
+          await withUndoCheckpoint(db, qRow.project_id, `Remove preliminary question (${qRow.code})`, async () => {
+            await db.run('DELETE FROM quiz_questions WHERE id = ?', qId);
           });
           sendJson(res, 200, { deleted: true });
           return;
@@ -1898,13 +2031,13 @@ function createAppServer(options = {}) {
       const shortlistMatch = /^\/api\/events\/(\d+)\/shortlist$/.exec(pathname);
       if (shortlistMatch && method === 'POST') {
         const eventId = Number(shortlistMatch[1]);
-        const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+        const event = await db.get('SELECT * FROM events WHERE id = ?', eventId);
         if (!event) {
           sendError(res, 404, 'Event not found');
           return;
         }
         const body = await readJsonBody(req);
-        const ranked = withUndoCheckpoint(db, event.project_id, `Auto-shortlist ${event.code}`, () =>
+        const ranked = await withUndoCheckpoint(db, event.project_id, `Auto-shortlist ${event.code}`, () =>
           computeShortlist(db, eventId, {
             resetManualOverrides: Boolean(body.resetManualOverrides)
           })
@@ -1916,27 +2049,29 @@ function createAppServer(options = {}) {
       const exportMatch = /^\/api\/events\/(\d+)\/export$/.exec(pathname);
       if (exportMatch && method === 'GET') {
         const eventId = Number(exportMatch[1]);
-        const event = db.prepare(`
-          SELECT e.*, p.name AS project_name
-          FROM events e
-          JOIN projects p ON p.id = e.project_id
-          WHERE e.id = ?
-        `).get(eventId);
+        const event = await db.get(
+          `SELECT e.*, p.name AS project_name
+           FROM events e
+           JOIN projects p ON p.id = e.project_id
+           WHERE e.id = ?`,
+          eventId
+        );
         if (!event) {
           sendError(res, 404, 'Event not found');
           return;
         }
-        const rows = db.prepare(`
-          SELECT r.*, c.name AS college_name, c.short_code AS college_code
-          FROM registrations r
-          LEFT JOIN colleges c ON c.id = r.college_id
-          WHERE r.event_id = ?
-          ORDER BY
-            CASE WHEN r.prelim_score IS NULL THEN 1 ELSE 0 END ASC,
-            r.prelim_score DESC,
-            r.tie_breaker_score DESC,
-            r.id ASC
-        `).all(eventId);
+        const rows = await db.all(
+          `SELECT r.*, c.name AS college_name, c.short_code AS college_code
+           FROM registrations r
+           LEFT JOIN colleges c ON c.id = r.college_id
+           WHERE r.event_id = ?
+           ORDER BY
+             CASE WHEN r.prelim_score IS NULL THEN 1 ELSE 0 END ASC,
+             r.prelim_score DESC,
+             r.tie_breaker_score DESC,
+             r.id ASC`,
+          eventId
+        );
 
         const header = [
           'Project',
@@ -1978,6 +2113,7 @@ function createAppServer(options = {}) {
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
         const exportFilename = `${safeProj}_${safeCode}_prelims_${stamp}.csv`;
         const exportFilePath = path.join(exportsDir, exportFilename);
+        fs.mkdirSync(exportsDir, { recursive: true });
         fs.writeFileSync(exportFilePath, csvContent, 'utf8');
 
         res.writeHead(200, {
@@ -1992,22 +2128,25 @@ function createAppServer(options = {}) {
       const exportRegsMatch = /^\/api\/projects\/(\d+)\/export-registrations$/.exec(pathname);
       if (exportRegsMatch && method === 'GET') {
         const projectId = Number(exportRegsMatch[1]);
-        const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId);
+        const project = await db.get('SELECT * FROM projects WHERE id = ?', projectId);
         if (!project) {
           sendError(res, 404, 'Project not found');
           return;
         }
-        const fields = db
-          .prepare('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC')
-          .all(projectId);
-        const rows = db.prepare(`
-          SELECT r.*, e.name AS event_name, e.code AS event_code, c.name AS college_name
-          FROM registrations r
-          LEFT JOIN events e ON e.id = r.event_id
-          LEFT JOIN colleges c ON c.id = r.college_id
-          WHERE r.project_id = ?
-          ORDER BY r.id ASC
-        `).all(projectId).map(hydrateRegistration);
+        const fields = await db.all(
+          'SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC',
+          projectId
+        );
+        const rawRows = await db.all(
+          `SELECT r.*, e.name AS event_name, e.code AS event_code, c.name AS college_name
+           FROM registrations r
+           LEFT JOIN events e ON e.id = r.event_id
+           LEFT JOIN colleges c ON c.id = r.college_id
+           WHERE r.project_id = ?
+           ORDER BY r.id ASC`,
+          projectId
+        );
+        const rows = rawRows.map(hydrateRegistration);
 
         const header = [
           'Lot Number',
@@ -2037,6 +2176,7 @@ function createAppServer(options = {}) {
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
         const exportFilename = `${safeProj}_registrations_${stamp}.csv`;
         const exportFilePath = path.join(exportsDir, exportFilename);
+        fs.mkdirSync(exportsDir, { recursive: true });
         fs.writeFileSync(exportFilePath, csvContent, 'utf8');
 
         res.writeHead(200, {
@@ -2055,13 +2195,14 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'projectId is required');
           return;
         }
-        const colleges = db.prepare(`
-          SELECT c.*,
-            (SELECT COUNT(*) FROM registrations r WHERE r.college_id = c.id) AS registration_count
-          FROM colleges c
-          WHERE c.project_id = ?
-          ORDER BY c.name ASC
-        `).all(projectId);
+        const colleges = await db.all(
+          `SELECT c.*,
+             (SELECT COUNT(*) FROM registrations r WHERE r.college_id = c.id) AS registration_count
+           FROM colleges c
+           WHERE c.project_id = ?
+           ORDER BY c.name ASC`,
+          projectId
+        );
         sendJson(res, 200, { colleges });
         return;
       }
@@ -2075,11 +2216,10 @@ function createAppServer(options = {}) {
           sendError(res, 400, 'project_id, College/Department name, and short code are required');
           return;
         }
-        const created = withUndoCheckpoint(db, projectId, `Add ${shortCode}`, () => {
-          const info = db.prepare(`
-            INSERT INTO colleges (project_id, name, short_code, college_type, coordinator_name, coordinator_phone, city)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-          `).run(
+        const created = await withUndoCheckpoint(db, projectId, `Add ${shortCode}`, async () => {
+          const info = await db.run(
+            `INSERT INTO colleges (project_id, name, short_code, college_type, coordinator_name, coordinator_phone, city)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
             projectId,
             name,
             shortCode,
@@ -2088,7 +2228,7 @@ function createAppServer(options = {}) {
             String(body.coordinator_phone || '').trim(),
             String(body.city || '').trim()
           );
-          return db.prepare('SELECT * FROM colleges WHERE id = ?').get(info.lastInsertRowid);
+          return db.get('SELECT * FROM colleges WHERE id = ?', info.lastInsertRowid);
         });
         sendJson(res, 201, { college: created });
         return;
@@ -2097,10 +2237,10 @@ function createAppServer(options = {}) {
       const collegeMatch = /^\/api\/colleges\/(\d+)$/.exec(pathname);
       if (collegeMatch && method === 'DELETE') {
         const collegeId = Number(collegeMatch[1]);
-        const colRow = db.prepare('SELECT * FROM colleges WHERE id = ?').get(collegeId);
+        const colRow = await db.get('SELECT * FROM colleges WHERE id = ?', collegeId);
         if (colRow) {
-          withUndoCheckpoint(db, colRow.project_id, `Delete ${colRow.short_code}`, () => {
-            db.prepare('DELETE FROM colleges WHERE id = ?').run(collegeId);
+          await withUndoCheckpoint(db, colRow.project_id, `Delete ${colRow.short_code}`, async () => {
+            await db.run('DELETE FROM colleges WHERE id = ?', collegeId);
           });
         }
         sendJson(res, 200, { deleted: true });
@@ -2135,21 +2275,22 @@ function createAppServer(options = {}) {
         }
 
         const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-        const registrations = db.prepare(`
-          SELECT r.*, e.name AS event_name, e.code AS event_code, e.max_score, e.qualifiers_limit, e.prelim_mode,
-                 c.name AS college_name, c.short_code AS college_code, c.college_type
-          FROM registrations r
-          LEFT JOIN events e ON e.id = r.event_id
-          LEFT JOIN colleges c ON c.id = r.college_id
-          ${whereClause}
-          ORDER BY
-            r.event_id ASC,
-            CASE WHEN r.prelim_score IS NULL THEN 1 ELSE 0 END ASC,
-            r.prelim_score DESC,
-            r.tie_breaker_score DESC,
-            r.id ASC
-        `).all(...params).map(hydrateRegistration);
-        sendJson(res, 200, { registrations });
+        const rawRegs = await db.all(
+          `SELECT r.*, e.name AS event_name, e.code AS event_code, e.max_score, e.qualifiers_limit, e.prelim_mode,
+                  c.name AS college_name, c.short_code AS college_code, c.college_type
+           FROM registrations r
+           LEFT JOIN events e ON e.id = r.event_id
+           LEFT JOIN colleges c ON c.id = r.college_id
+           ${whereClause}
+           ORDER BY
+             r.event_id ASC,
+             CASE WHEN r.prelim_score IS NULL THEN 1 ELSE 0 END ASC,
+             r.prelim_score DESC,
+             r.tie_breaker_score DESC,
+             r.id ASC`,
+          ...params
+        );
+        sendJson(res, 200, { registrations: rawRegs.map(hydrateRegistration) });
         return;
       }
 
@@ -2160,7 +2301,7 @@ function createAppServer(options = {}) {
         let projectId = requireProjectId(parsedUrl, body);
         let event = null;
         if (eventId) {
-          event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+          event = await db.get('SELECT * FROM events WHERE id = ?', eventId);
           if (!event) {
             sendError(res, 404, 'Event not found');
             return;
@@ -2172,7 +2313,7 @@ function createAppServer(options = {}) {
           return;
         }
         if (collegeId) {
-          const college = db.prepare('SELECT * FROM colleges WHERE id = ?').get(collegeId);
+          const college = await db.get('SELECT * FROM colleges WHERE id = ?', collegeId);
           if (!college || college.project_id !== projectId) {
             sendError(res, 400, 'College/Department does not belong to this project');
             return;
@@ -2181,16 +2322,15 @@ function createAppServer(options = {}) {
         const participantName = String(body.participant_name || '').trim() || 'Participant';
         const lotNumber =
           String(body.lot_number || '').trim().toUpperCase() ||
-          generateLotNumber(db, projectId, eventId, event ? event.code : 'REG');
+          (await generateLotNumber(db, projectId, eventId, event ? event.code : 'REG'));
 
-        const created = withUndoCheckpoint(db, projectId, `Register ${lotNumber}`, () => {
-          const info = db.prepare(`
-            INSERT INTO registrations (
-              project_id, lot_number, event_id, college_id, participant_name,
-              team_members, department, phone, email, custom_answers_json, checkin_status
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(
+        const created = await withUndoCheckpoint(db, projectId, `Register ${lotNumber}`, async () => {
+          const info = await db.run(
+            `INSERT INTO registrations (
+               project_id, lot_number, event_id, college_id, participant_name,
+               team_members, department, phone, email, custom_answers_json, checkin_status
+             )
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             projectId,
             lotNumber,
             eventId,
@@ -2203,13 +2343,14 @@ function createAppServer(options = {}) {
             JSON.stringify(body.custom_answers && typeof body.custom_answers === 'object' ? body.custom_answers : {}),
             ['REGISTERED', 'CHECKED_IN', 'ABSENT'].includes(body.checkin_status) ? body.checkin_status : 'REGISTERED'
           );
-          const row = db.prepare(`
-            SELECT r.*, e.name AS event_name, e.code AS event_code, c.name AS college_name, c.short_code AS college_code
-            FROM registrations r
-            LEFT JOIN events e ON e.id = r.event_id
-            LEFT JOIN colleges c ON c.id = r.college_id
-            WHERE r.id = ?
-          `).get(info.lastInsertRowid);
+          const row = await db.get(
+            `SELECT r.*, e.name AS event_name, e.code AS event_code, c.name AS college_name, c.short_code AS college_code
+             FROM registrations r
+             LEFT JOIN events e ON e.id = r.event_id
+             LEFT JOIN colleges c ON c.id = r.college_id
+             WHERE r.id = ?`,
+            info.lastInsertRowid
+          );
           return hydrateRegistration(row);
         });
         sendJson(res, 201, { registration: created });
@@ -2219,7 +2360,7 @@ function createAppServer(options = {}) {
       const regMatch = /^\/api\/registrations\/(\d+)$/.exec(pathname);
       if (regMatch) {
         const regId = Number(regMatch[1]);
-        const existing = db.prepare('SELECT * FROM registrations WHERE id = ?').get(regId);
+        const existing = await db.get('SELECT * FROM registrations WHERE id = ?', regId);
         if (!existing) {
           sendError(res, 404, 'Registration not found');
           return;
@@ -2256,23 +2397,21 @@ function createAppServer(options = {}) {
           let syncedSummary = null;
           if (body.custom_answers && typeof body.custom_answers === 'object') {
             nextCustomJson = JSON.stringify(body.custom_answers);
-            const customFields = db
-              .prepare('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC')
-              .all(existing.project_id)
-              .map(parseFieldRow);
+            const customFields = (
+              await db.all('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC', existing.project_id)
+            ).map(parseFieldRow);
             if (customFields.length > 0) {
               syncedSummary = extractSummaryFromAnswers(customFields, body.custom_answers);
             }
           }
 
-          const updated = withUndoCheckpoint(db, existing.project_id, `Update ${existing.lot_number}`, () => {
-            db.prepare(`
-              UPDATE registrations
-              SET checkin_status = ?, prelim_score = ?, tie_breaker_score = ?, remarks = ?,
-                  qualification_status = ?, manual_override = ?, participant_name = ?,
-                  team_members = ?, department = ?, phone = ?, email = ?, custom_answers_json = ?
-              WHERE id = ?
-            `).run(
+          const updated = await withUndoCheckpoint(db, existing.project_id, `Update ${existing.lot_number}`, async () => {
+            await db.run(
+              `UPDATE registrations
+               SET checkin_status = ?, prelim_score = ?, tie_breaker_score = ?, remarks = ?,
+                   qualification_status = ?, manual_override = ?, participant_name = ?,
+                   team_members = ?, department = ?, phone = ?, email = ?, custom_answers_json = ?
+               WHERE id = ?`,
               nextCheckin,
               nextScore,
               nextTie,
@@ -2298,22 +2437,23 @@ function createAppServer(options = {}) {
               regId
             );
 
-            const row = db.prepare(`
-              SELECT r.*, e.name AS event_name, e.code AS event_code, e.max_score, e.qualifiers_limit,
-                     c.name AS college_name, c.short_code AS college_code
-              FROM registrations r
-              LEFT JOIN events e ON e.id = r.event_id
-              LEFT JOIN colleges c ON c.id = r.college_id
-              WHERE r.id = ?
-            `).get(regId);
+            const row = await db.get(
+              `SELECT r.*, e.name AS event_name, e.code AS event_code, e.max_score, e.qualifiers_limit,
+                      c.name AS college_name, c.short_code AS college_code
+               FROM registrations r
+               LEFT JOIN events e ON e.id = r.event_id
+               LEFT JOIN colleges c ON c.id = r.college_id
+               WHERE r.id = ?`,
+              regId
+            );
             return hydrateRegistration(row);
           });
           sendJson(res, 200, { registration: updated });
           return;
         }
         if (method === 'DELETE') {
-          withUndoCheckpoint(db, existing.project_id, `Delete ${existing.lot_number}`, () => {
-            db.prepare('DELETE FROM registrations WHERE id = ?').run(regId);
+          await withUndoCheckpoint(db, existing.project_id, `Delete ${existing.lot_number}`, async () => {
+            await db.run('DELETE FROM registrations WHERE id = ?', regId);
           });
           sendJson(res, 200, { deleted: true });
           return;
@@ -2331,10 +2471,12 @@ function createAppServer(options = {}) {
         return '';
       };
 
-      const serveOnlineRoundSession = (round, reg) => {
-        const existingSubmission = db.prepare(`
-          SELECT * FROM round_scores WHERE round_id = ? AND registration_id = ? AND submitted_at IS NOT NULL
-        `).get(round.id, reg.id);
+      const serveOnlineRoundSession = async (round, reg) => {
+        const existingSubmission = await db.get(
+          'SELECT * FROM round_scores WHERE round_id = ? AND registration_id = ? AND submitted_at IS NOT NULL',
+          round.id,
+          reg.id
+        );
 
         const availErr = getRoundAvailabilityError(round);
         if (availErr && !existingSubmission) {
@@ -2342,12 +2484,14 @@ function createAppServer(options = {}) {
           return;
         }
 
-        let rawQuestions = db.prepare(`
-          SELECT *
-          FROM quiz_questions
-          WHERE event_id = ? AND round_id = ? AND COALESCE(question_type, 'MCQ') = 'MCQ'
-          ORDER BY id ASC
-        `).all(round.event_id, round.id);
+        let rawQuestions = await db.all(
+          `SELECT *
+           FROM quiz_questions
+           WHERE event_id = ? AND round_id = ? AND COALESCE(question_type, 'MCQ') = 'MCQ'
+           ORDER BY id ASC`,
+          round.event_id,
+          round.id
+        );
         if (round.shuffle_questions) {
           rawQuestions = shuffleArray(rawQuestions);
         }
@@ -2377,42 +2521,47 @@ function createAppServer(options = {}) {
         });
       };
 
-      const findRunningOnlineRoundForEvent = (eventId) => db.prepare(`
-        SELECT rnd.*, e.name AS event_name, e.code AS event_code, e.rules AS event_rules, p.name AS project_name
-        FROM event_rounds rnd
-        JOIN events e ON e.id = rnd.event_id
-        JOIN projects p ON p.id = rnd.project_id
-        WHERE rnd.event_id = ? AND rnd.mode = 'ONLINE' AND rnd.status = 'RUNNING'
-        ORDER BY rnd.sort_order ASC, rnd.id ASC
-      `).get(eventId);
+      const findRunningOnlineRoundForEvent = async (eventId) => db.get(
+        `SELECT rnd.*, e.name AS event_name, e.code AS event_code, e.rules AS event_rules, p.name AS project_name
+         FROM event_rounds rnd
+         JOIN events e ON e.id = rnd.event_id
+         JOIN projects p ON p.id = rnd.project_id
+         WHERE rnd.event_id = ? AND rnd.mode = 'ONLINE' AND rnd.status = 'RUNNING'
+         ORDER BY rnd.sort_order ASC, rnd.id ASC`,
+        eventId
+      );
 
       // Public Quiz Info (Event Title & Active Started Round status for /quiz.html)
       if (method === 'GET' && pathname === '/api/quiz/info') {
         const projectId = requireProjectId(parsedUrl);
         const eventId = Number(parsedUrl.searchParams.get('eventId') || 0);
         if (eventId > 0) {
-          const ev = db.prepare(`
-            SELECT e.id, e.project_id, e.code, e.name, p.name AS project_name, p.project_type, p.organiser_name
-            FROM events e
-            JOIN projects p ON p.id = e.project_id
-            WHERE e.id = ?
-          `).get(eventId);
+          const ev = await db.get(
+            `SELECT e.id, e.project_id, e.code, e.name, p.name AS project_name, p.project_type, p.organiser_name
+             FROM events e
+             JOIN projects p ON p.id = e.project_id
+             WHERE e.id = ?`,
+            eventId
+          );
           if (!ev || (projectId && Number(ev.project_id) !== projectId)) {
             sendError(res, 404, 'Event not found');
             return;
           }
-          const running = findRunningOnlineRoundForEvent(eventId);
-          const onlineCount = db.prepare("SELECT COUNT(*) AS count FROM event_rounds WHERE event_id = ? AND mode = 'ONLINE'").get(eventId).count;
+          const running = await findRunningOnlineRoundForEvent(eventId);
+          const onlineCountRow = await db.get(
+            "SELECT COUNT(*) AS count FROM event_rounds WHERE event_id = ? AND mode = 'ONLINE'",
+            eventId
+          );
           sendJson(res, 200, {
             project: { id: ev.project_id, name: ev.project_name, project_type: ev.project_type, organiser_name: ev.organiser_name },
             event: { id: ev.id, code: ev.code, name: ev.name },
             activeRound: running ? { id: running.id, name: running.name, duration_minutes: running.duration_minutes } : null,
-            hasOnlineRounds: onlineCount > 0
+            hasOnlineRounds: Number(onlineCountRow?.count || 0) > 0
           });
           return;
         }
         if (projectId) {
-          const project = db.prepare('SELECT id, name, project_type, organiser_name FROM projects WHERE id = ?').get(projectId);
+          const project = await db.get('SELECT id, name, project_type, organiser_name FROM projects WHERE id = ?', projectId);
           if (!project) {
             sendError(res, 404, 'Event project not found');
             return;
@@ -2436,13 +2585,14 @@ function createAppServer(options = {}) {
         }
 
         if (roundId > 0) {
-          const round = db.prepare(`
-            SELECT rnd.*, e.name AS event_name, e.code AS event_code, e.rules AS event_rules, p.name AS project_name
-            FROM event_rounds rnd
-            JOIN events e ON e.id = rnd.event_id
-            JOIN projects p ON p.id = rnd.project_id
-            WHERE rnd.id = ?
-          `).get(roundId);
+          const round = await db.get(
+            `SELECT rnd.*, e.name AS event_name, e.code AS event_code, e.rules AS event_rules, p.name AS project_name
+             FROM event_rounds rnd
+             JOIN events e ON e.id = rnd.event_id
+             JOIN projects p ON p.id = rnd.project_id
+             WHERE rnd.id = ?`,
+            roundId
+          );
           if (!round) {
             sendError(res, 404, 'Round not found');
             return;
@@ -2451,38 +2601,41 @@ function createAppServer(options = {}) {
             sendError(res, 400, `${round.name} is configured for Paper mode, not Online Quiz`);
             return;
           }
-          const reg = db.prepare(`
-            SELECT r.*, COALESCE(c.name, '') AS college_name
-            FROM registrations r
-            LEFT JOIN colleges c ON c.id = r.college_id
-            WHERE r.project_id = ? AND UPPER(r.lot_number) = ? AND (r.event_id IS NULL OR r.event_id = ?)
-          `).get(round.project_id, lot, round.event_id);
+          const reg = await db.get(
+            `SELECT r.*, COALESCE(c.name, '') AS college_name
+             FROM registrations r
+             LEFT JOIN colleges c ON c.id = r.college_id
+             WHERE r.project_id = ? AND UPPER(r.lot_number) = ? AND (r.event_id IS NULL OR r.event_id = ?)`,
+            round.project_id,
+            lot,
+            round.event_id
+          );
           if (!reg) {
             sendError(res, 404, `No participant found with Lot Number "${lot}" for this event`);
             return;
           }
-          serveOnlineRoundSession(round, reg);
+          await serveOnlineRoundSession(round, reg);
           return;
         }
 
         if (eventId > 0) {
-          const ev = db.prepare(`
-            SELECT e.*, p.name AS project_name
-            FROM events e
-            JOIN projects p ON p.id = e.project_id
-            WHERE e.id = ?
-          `).get(eventId);
+          const ev = await db.get(
+            `SELECT e.*, p.name AS project_name
+             FROM events e
+             JOIN projects p ON p.id = e.project_id
+             WHERE e.id = ?`,
+            eventId
+          );
           if (!ev || (projectId && Number(ev.project_id) !== projectId)) {
             sendError(res, 404, 'Event not found');
             return;
           }
-          const reg = db.prepare(`
-            SELECT r.*, COALESCE(c.name, '') AS college_name, ? AS event_name, ? AS event_code,
-                   ? AS prelim_mode, ? AS quiz_duration_minutes, ? AS max_score, ? AS rules, ? AS project_name
-            FROM registrations r
-            LEFT JOIN colleges c ON c.id = r.college_id
-            WHERE r.project_id = ? AND UPPER(r.lot_number) = ? AND (r.event_id IS NULL OR r.event_id = ?)
-          `).get(
+          const reg = await db.get(
+            `SELECT r.*, COALESCE(c.name, '') AS college_name, ? AS event_name, ? AS event_code,
+                    ? AS prelim_mode, ? AS quiz_duration_minutes, ? AS max_score, ? AS rules, ? AS project_name
+             FROM registrations r
+             LEFT JOIN colleges c ON c.id = r.college_id
+             WHERE r.project_id = ? AND UPPER(r.lot_number) = ? AND (r.event_id IS NULL OR r.event_id = ?)`,
             ev.name, ev.code, ev.prelim_mode, ev.quiz_duration_minutes, ev.max_score, ev.rules, ev.project_name,
             ev.project_id, lot, eventId
           );
@@ -2490,13 +2643,16 @@ function createAppServer(options = {}) {
             sendError(res, 404, `No participant found with Lot Number "${lot}" for ${ev.name}`);
             return;
           }
-          const running = findRunningOnlineRoundForEvent(eventId);
+          const running = await findRunningOnlineRoundForEvent(eventId);
           if (running) {
-            serveOnlineRoundSession(running, reg);
+            await serveOnlineRoundSession(running, reg);
             return;
           }
-          const onlineCount = db.prepare("SELECT COUNT(*) AS count FROM event_rounds WHERE event_id = ? AND mode = 'ONLINE'").get(eventId).count;
-          if (onlineCount > 0) {
+          const onlineCountRow = await db.get(
+            "SELECT COUNT(*) AS count FROM event_rounds WHERE event_id = ? AND mode = 'ONLINE'",
+            eventId
+          );
+          if (Number(onlineCountRow?.count || 0) > 0) {
             sendError(res, 403, `${ev.name}: no online round is currently running. Please wait for the coordinator to press Start.`);
             return;
           }
@@ -2504,12 +2660,14 @@ function createAppServer(options = {}) {
             sendError(res, 400, `${ev.name} does not have an active online quiz round`);
             return;
           }
-          const existingSubmission = db.prepare('SELECT * FROM quiz_submissions WHERE registration_id = ?').get(reg.id);
-          const questions = db.prepare(`
-            SELECT * FROM quiz_questions
-            WHERE event_id = ? AND COALESCE(question_type, 'MCQ') = 'MCQ'
-            ORDER BY id ASC
-          `).all(eventId).map((q) => buildQuizQuestionView(q, false));
+          const existingSubmission = await db.get('SELECT * FROM quiz_submissions WHERE registration_id = ?', reg.id);
+          const rawQuestions = await db.all(
+            `SELECT * FROM quiz_questions
+             WHERE event_id = ? AND COALESCE(question_type, 'MCQ') = 'MCQ'
+             ORDER BY id ASC`,
+            eventId
+          );
+          const questions = rawQuestions.map((q) => buildQuizQuestionView(q, false));
           sendJson(res, 200, {
             round: null,
             registration: reg,
@@ -2536,8 +2694,8 @@ function createAppServer(options = {}) {
              JOIN projects p ON p.id = r.project_id
              WHERE UPPER(r.lot_number) = ?`;
         const matches = projectId
-          ? db.prepare(query).all(projectId, lot)
-          : db.prepare(query).all(lot);
+          ? await db.all(query, projectId, lot)
+          : await db.all(query, lot);
 
         if (matches.length === 0) {
           sendError(res, 404, `No participant found with Lot Number "${lot}"`);
@@ -2550,25 +2708,27 @@ function createAppServer(options = {}) {
         const registration = matches[0];
 
         const runningRounds = registration.event_id
-          ? db.prepare(`
-              SELECT rnd.*, e.name AS event_name, e.code AS event_code, e.rules AS event_rules, p.name AS project_name
-              FROM event_rounds rnd
-              JOIN events e ON e.id = rnd.event_id
-              JOIN projects p ON p.id = rnd.project_id
-              WHERE rnd.event_id = ? AND rnd.mode = 'ONLINE' AND rnd.status = 'RUNNING'
-              ORDER BY rnd.sort_order ASC, rnd.id ASC
-            `).all(registration.event_id)
-          : db.prepare(`
-              SELECT rnd.*, e.name AS event_name, e.code AS event_code, e.rules AS event_rules, p.name AS project_name
-              FROM event_rounds rnd
-              JOIN events e ON e.id = rnd.event_id
-              JOIN projects p ON p.id = rnd.project_id
-              WHERE rnd.project_id = ? AND rnd.mode = 'ONLINE' AND rnd.status = 'RUNNING'
-              ORDER BY rnd.sort_order ASC, rnd.id ASC
-            `).all(registration.project_id);
+          ? await db.all(
+              `SELECT rnd.*, e.name AS event_name, e.code AS event_code, e.rules AS event_rules, p.name AS project_name
+               FROM event_rounds rnd
+               JOIN events e ON e.id = rnd.event_id
+               JOIN projects p ON p.id = rnd.project_id
+               WHERE rnd.event_id = ? AND rnd.mode = 'ONLINE' AND rnd.status = 'RUNNING'
+               ORDER BY rnd.sort_order ASC, rnd.id ASC`,
+              registration.event_id
+            )
+          : await db.all(
+              `SELECT rnd.*, e.name AS event_name, e.code AS event_code, e.rules AS event_rules, p.name AS project_name
+               FROM event_rounds rnd
+               JOIN events e ON e.id = rnd.event_id
+               JOIN projects p ON p.id = rnd.project_id
+               WHERE rnd.project_id = ? AND rnd.mode = 'ONLINE' AND rnd.status = 'RUNNING'
+               ORDER BY rnd.sort_order ASC, rnd.id ASC`,
+              registration.project_id
+            );
 
         if (runningRounds.length === 1) {
-          serveOnlineRoundSession(runningRounds[0], registration);
+          await serveOnlineRoundSession(runningRounds[0], registration);
           return;
         }
         if (runningRounds.length > 1) {
@@ -2576,10 +2736,10 @@ function createAppServer(options = {}) {
           return;
         }
 
-        const onlineRoundCount = registration.event_id
-          ? db.prepare("SELECT COUNT(*) AS count FROM event_rounds WHERE event_id = ? AND mode = 'ONLINE'").get(registration.event_id).count
-          : db.prepare("SELECT COUNT(*) AS count FROM event_rounds WHERE project_id = ? AND mode = 'ONLINE'").get(registration.project_id).count;
-        if (onlineRoundCount > 0) {
+        const onlineRoundCountRow = registration.event_id
+          ? await db.get("SELECT COUNT(*) AS count FROM event_rounds WHERE event_id = ? AND mode = 'ONLINE'", registration.event_id)
+          : await db.get("SELECT COUNT(*) AS count FROM event_rounds WHERE project_id = ? AND mode = 'ONLINE'", registration.project_id);
+        if (Number(onlineRoundCountRow?.count || 0) > 0) {
           sendError(res, 403, 'No online round is currently running. Please wait for the coordinator to press Start.');
           return;
         }
@@ -2588,13 +2748,15 @@ function createAppServer(options = {}) {
           sendError(res, 400, `${registration.event_name || 'This event'} does not have an active online quiz round`);
           return;
         }
-        const existingSubmission = db.prepare('SELECT * FROM quiz_submissions WHERE registration_id = ?').get(registration.id);
-        const questions = db.prepare(`
-          SELECT *
-          FROM quiz_questions
-          WHERE event_id = ? AND COALESCE(question_type, 'MCQ') = 'MCQ'
-          ORDER BY id ASC
-        `).all(registration.event_id).map((q) => buildQuizQuestionView(q, false));
+        const existingSubmission = await db.get('SELECT * FROM quiz_submissions WHERE registration_id = ?', registration.id);
+        const rawQuestions = await db.all(
+          `SELECT *
+           FROM quiz_questions
+           WHERE event_id = ? AND COALESCE(question_type, 'MCQ') = 'MCQ'
+           ORDER BY id ASC`,
+          registration.event_id
+        );
+        const questions = rawQuestions.map((q) => buildQuizQuestionView(q, false));
 
         sendJson(res, 200, {
           round: null,
@@ -2615,7 +2777,7 @@ function createAppServer(options = {}) {
         const timeTaken = Math.max(0, Number(body.time_taken_seconds || 0));
 
         if (roundId > 0) {
-          const round = db.prepare('SELECT * FROM event_rounds WHERE id = ?').get(roundId);
+          const round = await db.get('SELECT * FROM event_rounds WHERE id = ?', roundId);
           if (!round || round.mode !== 'ONLINE') {
             sendError(res, 404, 'Online round not found');
             return;
@@ -2625,27 +2787,34 @@ function createAppServer(options = {}) {
             sendError(res, 403, availErr);
             return;
           }
-          const reg = db.prepare(`
-            SELECT * FROM registrations
-            WHERE project_id = ? AND UPPER(lot_number) = ? AND (event_id IS NULL OR event_id = ?)
-          `).get(round.project_id, lot, round.event_id);
+          const reg = await db.get(
+            `SELECT * FROM registrations
+             WHERE project_id = ? AND UPPER(lot_number) = ? AND (event_id IS NULL OR event_id = ?)`,
+            round.project_id,
+            lot,
+            round.event_id
+          );
           if (!reg) {
             sendError(res, 404, 'Participant registration not found');
             return;
           }
-          const existingRoundSub = db.prepare(`
-            SELECT * FROM round_scores WHERE round_id = ? AND registration_id = ? AND submitted_at IS NOT NULL
-          `).get(roundId, reg.id);
+          const existingRoundSub = await db.get(
+            'SELECT * FROM round_scores WHERE round_id = ? AND registration_id = ? AND submitted_at IS NOT NULL',
+            roundId,
+            reg.id
+          );
           if (existingRoundSub) {
             sendError(res, 409, `${round.name} has already been submitted for this Lot Number`);
             return;
           }
 
-          const questions = db.prepare(`
-            SELECT * FROM quiz_questions
-            WHERE event_id = ? AND round_id = ? AND COALESCE(question_type, 'MCQ') = 'MCQ'
-            ORDER BY id ASC
-          `).all(round.event_id, roundId);
+          const questions = await db.all(
+            `SELECT * FROM quiz_questions
+             WHERE event_id = ? AND round_id = ? AND COALESCE(question_type, 'MCQ') = 'MCQ'
+             ORDER BY id ASC`,
+            round.event_id,
+            roundId
+          );
           let correctCount = 0;
           let totalScore = 0;
           for (const q of questions) {
@@ -2656,24 +2825,23 @@ function createAppServer(options = {}) {
             }
           }
 
-          db.prepare(`
-            INSERT INTO round_scores (
-              project_id, event_id, round_id, registration_id, score, remarks,
-              answers_json, correct_count, total_questions, time_taken_seconds,
-              submitted_at, updated_by, updated_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'Online Quiz Portal', CURRENT_TIMESTAMP)
-            ON CONFLICT(round_id, registration_id) DO UPDATE SET
-              score = excluded.score,
-              remarks = excluded.remarks,
-              answers_json = excluded.answers_json,
-              correct_count = excluded.correct_count,
-              total_questions = excluded.total_questions,
-              time_taken_seconds = excluded.time_taken_seconds,
-              submitted_at = CURRENT_TIMESTAMP,
-              updated_by = 'Online Quiz Portal',
-              updated_at = CURRENT_TIMESTAMP
-          `).run(
+          await db.run(
+            `INSERT INTO round_scores (
+               project_id, event_id, round_id, registration_id, score, remarks,
+               answers_json, correct_count, total_questions, time_taken_seconds,
+               submitted_at, updated_by, updated_at
+             )
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'Online Quiz Portal', CURRENT_TIMESTAMP)
+             ON CONFLICT(round_id, registration_id) DO UPDATE SET
+               score = excluded.score,
+               remarks = excluded.remarks,
+               answers_json = excluded.answers_json,
+               correct_count = excluded.correct_count,
+               total_questions = excluded.total_questions,
+               time_taken_seconds = excluded.time_taken_seconds,
+               submitted_at = CURRENT_TIMESTAMP,
+               updated_by = 'Online Quiz Portal',
+               updated_at = CURRENT_TIMESTAMP`,
             round.project_id,
             round.event_id,
             roundId,
@@ -2686,10 +2854,13 @@ function createAppServer(options = {}) {
             timeTaken
           );
 
-          db.prepare(`
-            INSERT OR IGNORE INTO event_attendance (project_id, event_id, registration_id, status, updated_by)
-            VALUES (?, ?, ?, 'PRESENT', 'Online Quiz Portal')
-          `).run(round.project_id, round.event_id, reg.id);
+          await db.run(
+            `INSERT OR IGNORE INTO event_attendance (project_id, event_id, registration_id, status, updated_by)
+             VALUES (?, ?, ?, 'PRESENT', 'Online Quiz Portal')`,
+            round.project_id,
+            round.event_id,
+            reg.id
+          );
 
           sendJson(res, 200, {
             submitted: true,
@@ -2701,30 +2872,36 @@ function createAppServer(options = {}) {
         }
 
         const registration = projectId
-          ? db.prepare(`
-              SELECT r.*, e.quiz_duration_minutes
-              FROM registrations r
-              JOIN events e ON e.id = r.event_id
-              WHERE r.project_id = ? AND UPPER(r.lot_number) = ?
-            `).get(projectId, lot)
-          : db.prepare(`
-              SELECT r.*, e.quiz_duration_minutes
-              FROM registrations r
-              JOIN events e ON e.id = r.event_id
-              WHERE UPPER(r.lot_number) = ?
-            `).get(lot);
+          ? await db.get(
+              `SELECT r.*, e.quiz_duration_minutes
+               FROM registrations r
+               JOIN events e ON e.id = r.event_id
+               WHERE r.project_id = ? AND UPPER(r.lot_number) = ?`,
+              projectId,
+              lot
+            )
+          : await db.get(
+              `SELECT r.*, e.quiz_duration_minutes
+               FROM registrations r
+               JOIN events e ON e.id = r.event_id
+               WHERE UPPER(r.lot_number) = ?`,
+              lot
+            );
 
         if (!registration) {
           sendError(res, 404, 'Participant registration not found');
           return;
         }
-        const existing = db.prepare('SELECT * FROM quiz_submissions WHERE registration_id = ?').get(registration.id);
+        const existing = await db.get('SELECT * FROM quiz_submissions WHERE registration_id = ?', registration.id);
         if (existing) {
           sendError(res, 409, 'Preliminary quiz has already been submitted for this Lot Number');
           return;
         }
 
-        const questions = db.prepare("SELECT * FROM quiz_questions WHERE event_id = ? AND COALESCE(question_type, 'MCQ') = 'MCQ' ORDER BY id ASC").all(registration.event_id);
+        const questions = await db.all(
+          "SELECT * FROM quiz_questions WHERE event_id = ? AND COALESCE(question_type, 'MCQ') = 'MCQ' ORDER BY id ASC",
+          registration.event_id
+        );
         let correctCount = 0;
         let totalScore = 0;
         for (const q of questions) {
@@ -2737,10 +2914,9 @@ function createAppServer(options = {}) {
 
         const tieBreaker = Math.max(0, (registration.quiz_duration_minutes * 60) - timeTaken);
 
-        db.prepare(`
-          INSERT INTO quiz_submissions (registration_id, event_id, answers_json, correct_count, total_questions, score, time_taken_seconds)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        `).run(
+        await db.run(
+          `INSERT INTO quiz_submissions (registration_id, event_id, answers_json, correct_count, total_questions, score, time_taken_seconds)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
           registration.id,
           registration.event_id,
           JSON.stringify(answers),
@@ -2750,15 +2926,14 @@ function createAppServer(options = {}) {
           timeTaken
         );
 
-        db.prepare(`
-          UPDATE registrations
-          SET checkin_status = 'CHECKED_IN',
-              prelim_score = ?,
-              tie_breaker_score = ?,
-              remarks = ?,
-              quiz_submitted_at = CURRENT_TIMESTAMP
-          WHERE id = ?
-        `).run(
+        await db.run(
+          `UPDATE registrations
+           SET checkin_status = 'CHECKED_IN',
+               prelim_score = ?,
+               tie_breaker_score = ?,
+               remarks = ?,
+               quiz_submitted_at = CURRENT_TIMESTAMP
+           WHERE id = ?`,
           totalScore,
           tieBreaker,
           `Online prelims: ${correctCount}/${questions.length} correct in ${timeTaken}s`,
@@ -2783,7 +2958,14 @@ function createAppServer(options = {}) {
     }
   });
 
-  server.db = db;
+  server.ready = dbPromise.then((db) => {
+    server.db = db;
+    return db;
+  });
+  server.closeDb = async () => {
+    const db = await dbPromise;
+    await db.close();
+  };
   server.dbPath = dbPath;
   server.exportsDir = exportsDir;
   return server;
@@ -2793,11 +2975,17 @@ if (require.main === module) {
   ensureDataDirs();
   const server = createAppServer();
   const listenHost = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
-  server.listen(DEFAULT_PORT, listenHost, () => {
-    console.log(`College Event Organisation (Prelims) running at http://${listenHost}:${DEFAULT_PORT}`);
-    console.log(`Data folder: ${DATA_DIR}`);
-    console.log(`SQLite database: ${DB_PATH}`);
-  });
+  server.ready
+    .then((db) => {
+      server.listen(DEFAULT_PORT, listenHost, () => {
+        console.log(`College Event Organisation (Prelims) running at http://${listenHost}:${DEFAULT_PORT}`);
+        console.log(`Database mode: ${db.mode} (${db.displayUrl})`);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to initialize database:', err);
+      process.exit(1);
+    });
 }
 
 module.exports = {

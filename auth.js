@@ -41,49 +41,59 @@ function extractSessionToken(req) {
   return cookies[SESSION_COOKIE] || null;
 }
 
-function createSession(db, adminId) {
+function isHttpsRequest(req) {
+  if (!req) return false;
+  const proto = String(req.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return proto === 'https' || Boolean(req.socket?.encrypted);
+}
+
+async function createSession(db, adminId) {
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  db.prepare('INSERT INTO admin_sessions (token, admin_id, expires_at) VALUES (?, ?, ?)').run(token, adminId, expiresAt);
+  await db.run('INSERT INTO admin_sessions (token, admin_id, expires_at) VALUES (?, ?, ?)', token, adminId, expiresAt);
   return { token, expiresAt };
 }
 
-function getSessionAdmin(db, req) {
+async function getSessionAdmin(db, req) {
   const token = extractSessionToken(req);
   if (!token) return null;
-  const row = db.prepare(`
-    SELECT a.id, a.full_name, a.username, a.role, a.project_id, a.event_id,
-           e.name AS event_name, e.code AS event_code, a.created_at, s.token, s.expires_at
-    FROM admin_sessions s
-    JOIN admins a ON a.id = s.admin_id
-    LEFT JOIN events e ON e.id = a.event_id
-    WHERE s.token = ?
-  `).get(token);
+  const row = await db.get(
+    `SELECT a.id, a.full_name, a.username, a.role, a.project_id, a.event_id,
+            e.name AS event_name, e.code AS event_code, a.created_at, s.token, s.expires_at
+     FROM admin_sessions s
+     JOIN admins a ON a.id = s.admin_id
+     LEFT JOIN events e ON e.id = a.event_id
+     WHERE s.token = ?`,
+    token
+  );
   if (!row) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) {
-    db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
+    await db.run('DELETE FROM admin_sessions WHERE token = ?', token);
     return null;
   }
   return row;
 }
 
-function deleteSession(db, req) {
+async function deleteSession(db, req) {
   const token = extractSessionToken(req);
   if (token) {
-    db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
+    await db.run('DELETE FROM admin_sessions WHERE token = ?', token);
   }
 }
 
-function hasAnyAdmins(db) {
-  return db.prepare('SELECT COUNT(*) AS count FROM admins').get().count > 0;
+async function hasAnyAdmins(db) {
+  const row = await db.get('SELECT COUNT(*) AS count FROM admins');
+  return Number(row?.count || 0) > 0;
 }
 
-function buildSessionCookie(token, maxAgeSeconds = SESSION_TTL_DAYS * 24 * 60 * 60) {
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`;
+function buildSessionCookie(token, req = null, maxAgeSeconds = SESSION_TTL_DAYS * 24 * 60 * 60) {
+  const secureFlag = isHttpsRequest(req) ? '; Secure' : '';
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${secureFlag}`;
 }
 
-function buildClearSessionCookie() {
-  return `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+function buildClearSessionCookie(req = null) {
+  const secureFlag = isHttpsRequest(req) ? '; Secure' : '';
+  return `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureFlag}`;
 }
 
 module.exports = {

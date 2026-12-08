@@ -1,8 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
 const { createAppServer } = require('./server');
+const { normalizeTursoHttpUrl } = require('./db');
 
 const TEST_DIR = path.join(__dirname, 'data', 'test_tmp');
 const TEST_DB = path.join(TEST_DIR, 'test_events.db');
@@ -11,6 +14,7 @@ const TEST_EXPORTS = path.join(TEST_DIR, 'exports');
 async function startTestServer() {
   fs.rmSync(TEST_DIR, { recursive: true, force: true });
   const server = createAppServer({ dbPath: TEST_DB, exportsDir: TEST_EXPORTS });
+  await server.ready;
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   return { server, baseUrl: `http://127.0.0.1:${port}` };
@@ -1099,8 +1103,219 @@ test('Owner setup, Owner-created Registration Admin, Content Boxes, Public Regis
     assert.equal(eaZeroCheck.status, 200);
     assert.equal(eaZeroCheck.data.event.min_team_size, 0);
   } finally {
-    server.db.close();
+    await server.closeDb();
     await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(TEST_DIR, { recursive: true, force: true });
+  }
+});
+
+function startMockTursoServer() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  const expectedToken = 'turso-test-token';
+  let activeBaton = null;
+
+  function decodeArg(arg) {
+    if (!arg || arg.type === 'null') return null;
+    if (arg.type === 'integer') return Number(arg.value);
+    if (arg.type === 'float') return Number(arg.value);
+    if (arg.type === 'text') return String(arg.value ?? '');
+    if (arg.type === 'blob') return Buffer.from(arg.base64 || '', 'base64');
+    return arg.value ?? null;
+  }
+
+  function encodeCell(val) {
+    if (val === null || val === undefined) return { type: 'null' };
+    if (typeof val === 'number') {
+      if (Number.isInteger(val)) return { type: 'integer', value: String(val) };
+      return { type: 'float', value: val };
+    }
+    if (typeof val === 'bigint') return { type: 'integer', value: val.toString() };
+    if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
+      return { type: 'blob', base64: Buffer.from(val).toString('base64') };
+    }
+    return { type: 'text', value: String(val) };
+  }
+
+  const server = http.createServer((req, res) => {
+    if (req.method !== 'POST' || req.url !== '/v2/pipeline') {
+      res.writeHead(404);
+      res.end('Not found');
+      return;
+    }
+    if (req.headers.authorization !== `Bearer ${expectedToken}`) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unauthorized' }));
+      return;
+    }
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const results = [];
+      let nextBaton = payload.baton || activeBaton;
+
+      for (const item of payload.requests || []) {
+        if (item.type === 'close') {
+          nextBaton = null;
+          activeBaton = null;
+          results.push({ type: 'ok', response: { type: 'close' } });
+          continue;
+        }
+        if (item.type === 'execute') {
+          try {
+            const sql = String(item.stmt.sql || '').trim();
+            const upper = sql.toUpperCase();
+            if (upper.startsWith('BEGIN')) {
+              sqlite.exec(sql);
+              nextBaton = 'baton-session-1';
+              activeBaton = nextBaton;
+              results.push({
+                type: 'ok',
+                response: {
+                  type: 'execute',
+                  result: { cols: [], rows: [], affected_row_count: 0, last_insert_rowid: null }
+                }
+              });
+              continue;
+            }
+            if (upper === 'COMMIT' || upper === 'ROLLBACK') {
+              sqlite.exec(sql);
+              results.push({
+                type: 'ok',
+                response: {
+                  type: 'execute',
+                  result: { cols: [], rows: [], affected_row_count: 0, last_insert_rowid: null }
+                }
+              });
+              continue;
+            }
+            const args = Array.isArray(item.stmt.args) ? item.stmt.args.map(decodeArg) : [];
+            const stmt = sqlite.prepare(sql);
+            const colsMeta = stmt.columns();
+            if (colsMeta.length > 0) {
+              const rows = stmt.all(...args);
+              results.push({
+                type: 'ok',
+                response: {
+                  type: 'execute',
+                  result: {
+                    cols: colsMeta.map((c) => ({ name: c.name, decltype: c.type || null })),
+                    rows: rows.map((row) => colsMeta.map((c) => encodeCell(row[c.name]))),
+                    affected_row_count: 0,
+                    last_insert_rowid: null
+                  }
+                }
+              });
+            } else {
+              const info = stmt.run(...args);
+              results.push({
+                type: 'ok',
+                response: {
+                  type: 'execute',
+                  result: {
+                    cols: [],
+                    rows: [],
+                    affected_row_count: Number(info.changes ?? 0),
+                    last_insert_rowid: info.lastInsertRowid != null ? String(info.lastInsertRowid) : null
+                  }
+                }
+              });
+            }
+          } catch (err) {
+            results.push({
+              type: 'error',
+              error: { message: err.message }
+            });
+          }
+        }
+      }
+
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ baton: nextBaton, base_url: null, results }));
+    });
+  });
+
+  return { server, sqlite, token: expectedToken };
+}
+
+test('Turso HTTP v2 pipeline adapter, /api/health, and HTTPS proxy cookie work end-to-end', async () => {
+  assert.equal(normalizeTursoHttpUrl('libsql://demo-user.turso.io/'), 'https://demo-user.turso.io');
+  assert.equal(normalizeTursoHttpUrl('turso://demo-user.turso.io'), 'https://demo-user.turso.io');
+
+  const mockTurso = startMockTursoServer();
+  await new Promise((resolve) => mockTurso.server.listen(0, '127.0.0.1', resolve));
+  const tursoPort = mockTurso.server.address().port;
+  const mockExportsDir = path.join(TEST_DIR, 'turso_exports');
+
+  const appServer = createAppServer({
+    tursoUrl: `http://127.0.0.1:${tursoPort}`,
+    tursoAuthToken: mockTurso.token,
+    exportsDir: mockExportsDir
+  });
+
+  try {
+    await appServer.ready;
+    await new Promise((resolve) => appServer.listen(0, '127.0.0.1', resolve));
+    const appBaseUrl = `http://127.0.0.1:${appServer.address().port}`;
+
+    const health = await reqJson(appBaseUrl, '/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.data.ok, true);
+    assert.equal(health.data.dbMode, 'turso');
+
+    const setup = await reqJson(appBaseUrl, '/api/auth/setup', {
+      method: 'POST',
+      headers: { 'x-forwarded-proto': 'https' },
+      body: JSON.stringify({ full_name: 'Cloud Owner', username: 'cloudowner', password: 'secret' })
+    });
+    assert.equal(setup.status, 201);
+    const setCookieHeader = setup.headers.get('set-cookie') || '';
+    assert.ok(setCookieHeader.includes('Secure'));
+    const cookie = extractCookie(setup.headers);
+
+    const proj = await reqJson(appBaseUrl, '/api/projects', {
+      method: 'POST',
+      headers: { Cookie: cookie },
+      body: JSON.stringify({ name: 'Cloud Fest 2026', project_type: 'College' })
+    });
+    assert.equal(proj.status, 201);
+    const projectId = proj.data.project.id;
+
+    // Duplicate project name triggers UNIQUE constraint error through Turso error envelope -> HTTP 409
+    const dupProj = await reqJson(appBaseUrl, '/api/projects', {
+      method: 'POST',
+      headers: { Cookie: cookie },
+      body: JSON.stringify({ name: 'Cloud Fest 2026', project_type: 'College' })
+    });
+    assert.equal(dupProj.status, 409);
+
+    // Seed sample + Undo (tests interactive Turso baton transaction!)
+    const seedRes = await reqJson(appBaseUrl, `/api/projects/${projectId}/seed-sample`, {
+      method: 'POST',
+      headers: { Cookie: cookie }
+    });
+    assert.equal(seedRes.status, 200);
+    assert.equal(seedRes.data.seeded, true);
+
+    const undoRes = await reqJson(appBaseUrl, `/api/projects/${projectId}/undo`, {
+      method: 'POST',
+      headers: { Cookie: cookie }
+    });
+    assert.equal(undoRes.status, 200);
+    assert.equal(undoRes.data.undone, true);
+
+    const redoRes = await reqJson(appBaseUrl, `/api/projects/${projectId}/redo`, {
+      method: 'POST',
+      headers: { Cookie: cookie }
+    });
+    assert.equal(redoRes.status, 200);
+    assert.equal(redoRes.data.redone, true);
+  } finally {
+    await appServer.closeDb();
+    await new Promise((resolve) => appServer.close(resolve));
+    await new Promise((resolve) => mockTurso.server.close(resolve));
+    mockTurso.sqlite.close();
     fs.rmSync(TEST_DIR, { recursive: true, force: true });
   }
 });
