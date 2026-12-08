@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>College Preliminary Quiz Portal</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand-badge">PRE</div>
+      <div>
+        <h1 id="quiz-portal-title">Student Preliminary Test Portal</h1>
+        <p class="subtitle" id="quiz-portal-subtitle">Enter your assigned Lot / Chest Number to begin your preliminary round</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a href="/" class="btn btn-ghost">Organizer Desk</a>
+    </div>
+  </header>
+
+  <main class="quiz-shell">
+    <section id="login-card" class="card">
+      <h2 id="login-card-title">Candidate Check-In</h2>
+      <p class="muted" id="lot-help-hint">Enter your assigned Lot / Chest Number below.</p>
+      <form id="lot-form" class="inline-controls" style="margin-top:14px;">
+        <input id="lot-input" type="text" placeholder="Enter Lot No." required />
+        <button type="submit" class="btn btn-primary">Start Preliminary Quiz</button>
+      </form>
+      <p id="lot-error" class="muted" style="color:#b91c1c;margin-top:10px;"></p>
+    </section>
+
+    <section id="quiz-card" class="card hidden">
+      <div class="card-header">
+        <div>
+          <h2 id="quiz-event-title">Preliminary Quiz</h2>
+          <p class="muted" id="quiz-candidate-meta"></p>
+        </div>
+        <div>
+          <span class="pill pill-amber" id="quiz-timer">Time Left: 15:00</span>
+        </div>
+      </div>
+      <p id="quiz-rules" class="muted" style="margin-bottom:16px;"></p>
+      <form id="quiz-submit-form">
+        <div id="quiz-questions-container"></div>
+        <button type="submit" class="btn btn-primary">Submit Preliminary Answers</button>
+      </form>
+    </section>
+
+    <section id="result-card" class="card hidden">
+      <h2>Answers Submitted</h2>
+      <p id="result-summary" style="font-size:1.05rem;margin-top:10px;"></p>
+      <p class="muted">Your answers have been recorded safely. Thank you for participating.</p>
+      <button class="btn btn-ghost" onclick="location.reload()">Take Another Candidate Session</button>
+    </section>
+  </main>
+
+  <script src="/quiz.js"></script>
+</body>
+</html>

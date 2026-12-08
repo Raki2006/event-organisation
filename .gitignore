@@ -1,0 +1,14 @@
+# Local database and exports (do not upload participant or admin credentials)
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Dependencies & environment files
+node_modules/
+.env
+.env.*
+
+# OS / Editor files
+.DS_Store
+Thumbs.db

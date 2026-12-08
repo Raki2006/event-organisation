@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>College Event Organisation — Preliminary Rounds</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- ADMIN AUTHENTICATION SCREEN (Create First Admin or Sign In) -->
+  <section id="auth-screen" class="launcher-shell hidden">
+    <div class="launcher-hero">
+      <div class="brand-badge large">CEO</div>
+      <h1>Event Organisation — Owner &amp; Admin Access</h1>
+      <p class="muted">Sign in as Owner or Registration Admin to manage college preliminary rounds.</p>
+    </div>
+
+    <div style="max-width:500px;margin:0 auto;">
+      <!-- First-time Setup (Creates Owner) -->
+      <div id="admin-setup-card" class="card hidden">
+        <div class="card-header">
+          <div>
+            <h2>Create Owner Account</h2>
+            <p class="muted">As Owner, you have full control and can create usernames &amp; passwords for Registration Admins.</p>
+          </div>
+        </div>
+        <form id="admin-setup-form" class="form-grid">
+          <div class="field full">
+            <label for="setup-fullname">Owner Full Name *</label>
+            <input id="setup-fullname" type="text" placeholder="e.g. Prof. Arun Kumar" required />
+          </div>
+          <div class="field full">
+            <label for="setup-username">Owner Username *</label>
+            <input id="setup-username" type="text" placeholder="e.g. owner" required />
+          </div>
+          <div class="field full">
+            <label for="setup-password">Owner Password (min 4 chars) *</label>
+            <input id="setup-password" type="password" minlength="4" placeholder="Enter password" required />
+          </div>
+          <div class="field full">
+            <button type="submit" class="btn btn-primary btn-lg">Create Owner &amp; Continue &rarr;</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Existing Owner / Registration Admin Login -->
+      <div id="admin-login-card" class="card hidden">
+        <div class="card-header">
+          <div>
+            <h2>Owner / Registration Admin Sign In</h2>
+            <p class="muted">Sign in with your Owner or Registration Admin username and password.</p>
+          </div>
+        </div>
+        <form id="admin-login-form" class="form-grid">
+          <div class="field full">
+            <label for="login-username">Username *</label>
+            <input id="login-username" type="text" placeholder="Enter username" required />
+          </div>
+          <div class="field full">
+            <label for="login-password">Password *</label>
+            <input id="login-password" type="password" placeholder="Enter password" required />
+          </div>
+          <div class="field full">
+            <button type="submit" class="btn btn-primary btn-lg">Sign In &rarr;</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- START / PROJECT LAUNCHER SCREEN (shown after login until user opens a project) -->
+  <section id="project-launcher" class="launcher-shell hidden">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
+      <div class="inline-controls">
+        <span class="pill pill-green" id="launcher-admin-badge">Owner</span>
+      </div>
+      <div class="inline-controls">
+        <button type="button" id="launcher-logout-btn" class="btn btn-sm btn-ghost">Sign Out</button>
+      </div>
+    </div>
+
+    <div class="launcher-hero">
+      <div class="brand-badge large">CEO</div>
+      <h1>Event Organisation</h1>
+      <p class="muted">Select a project or create a new one. All data is saved locally on <code id="launcher-storage-path">D:\event-organisation\data</code>.</p>
+    </div>
+
+    <div class="launcher-grid">
+      <div id="launcher-create-card" class="card">
+        <div class="card-header">
+          <div>
+            <h2>Start a New Event Project</h2>
+            <p class="muted">Type the project name first to unlock the preliminary rounds workspace.</p>
+          </div>
+        </div>
+        <form id="project-create-form" class="form-grid">
+          <div class="field full">
+            <label for="project-name-input">Project / Event Name *</label>
+            <input id="project-name-input" type="text" placeholder="e.g. Com Carnival 2026, Tech Fest Prelims..." autofocus required />
+          </div>
+          <div class="field">
+            <label for="project-type-input">Project Type</label>
+            <select id="project-type-input">
+              <option value="Department">Department</option>
+              <option value="Others">Others</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="project-organiser-input">College / Department Name</label>
+            <input id="project-organiser-input" type="text" placeholder="e.g. Department of Commerce" />
+          </div>
+          <div class="field full">
+            <button type="submit" class="btn btn-primary btn-lg">Create &amp; Open Project &rarr;</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Saved Projects on D: Drive</h2>
+            <p class="muted">Open an existing project.</p>
+          </div>
+        </div>
+        <div id="saved-projects-list" class="event-cards">
+          <p class="muted">No projects saved yet.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- WORKSPACE SHELL (hidden until user creates or opens a named project) -->
+  <div id="workspace-shell" class="hidden">
+    <header class="topbar no-print">
+      <div class="topbar-left">
+        <div class="brand-badge">CEO</div>
+        <div>
+          <div class="title-row">
+            <h1 id="active-project-title">Event Organisation</h1>
+            <span class="pill pill-blue" id="active-project-type">Department</span>
+            <span class="pill pill-green" id="active-admin-pill">Owner</span>
+          </div>
+          <p class="subtitle">
+            <span id="active-project-organiser">Preliminary Round Management</span> &bull;
+            Local Storage on <code id="storage-badge">D:\event-organisation\data</code>
+          </p>
+        </div>
+      </div>
+      <div class="topbar-actions inline-controls">
+        <button type="button" id="undo-btn" class="btn btn-topbar" data-non-event-admin="true" disabled title="Nothing to undo (Ctrl+Z)">&#8630; Undo</button>
+        <button type="button" id="redo-btn" class="btn btn-topbar" data-non-event-admin="true" disabled title="Nothing to redo (Ctrl+Y)">&#8631; Redo</button>
+        <button type="button" id="copy-reg-link-btn" class="btn btn-topbar" data-non-event-admin="true">Copy Registration Link</button>
+        <a id="open-reg-link" href="/register.html" target="_blank" class="btn btn-topbar" data-non-event-admin="true">Registration Form ↗</a>
+        <a id="open-quiz-portal-link" href="/quiz.html" target="_blank" class="btn btn-secondary" data-non-event-admin="true">Quiz Portal ↗</a>
+        <button type="button" id="switch-project-btn" class="btn btn-ghost" data-non-event-admin="true">&larr; Switch Project</button>
+        <button type="button" id="workspace-logout-btn" class="btn btn-ghost">Sign Out</button>
+      </div>
+    </header>
+
+    <nav class="tabbar no-print" data-non-event-admin="true">
+      <button class="tab-btn active" data-tab="overview">1. Home</button>
+      <button class="tab-btn" data-tab="registrations" data-non-event-admin="true">3. Registration Desk &amp; Content Boxes</button>
+      <button class="tab-btn" data-tab="shortlist" data-owner-only="true">4. Scoring &amp; Finalist Shortlist</button>
+    </nav>
+
+    <main class="container">
+      <!-- TAB 1: HOME -->
+      <section id="tab-overview" class="tab-panel active">
+        <div class="home-tiles-grid" data-owner-only="true">
+          <button type="button" id="home-create-admins-box" class="home-click-box" data-owner-only="true" onclick="switchTab('admins')">
+            <div>
+              <span class="home-click-box-title">Create Admins &amp; Links</span>
+              <span class="home-click-box-desc">Create Registration Admin usernames &amp; passwords and copy Registration / Quiz links.</span>
+            </div>
+            <span class="home-click-box-cta">Open &rarr;</span>
+          </button>
+          <button type="button" id="home-events-box" class="home-click-box" data-owner-only="true" onclick="switchTab('events')">
+            <div>
+              <span class="home-click-box-title">Events</span>
+              <span class="home-click-box-desc">Add events and create admin usernames &amp; passwords for each event.</span>
+            </div>
+            <span class="home-click-box-cta">Open &rarr;</span>
+          </button>
+        </div>
+
+        <!-- EVENT ADMIN WORKSPACE (visible when signed in as EVENT_ADMIN) -->
+        <div id="event-admin-workspace" class="hidden">
+          <div class="ea-layout">
+            <aside class="ea-sidebar no-print">
+              <div class="ea-sidebar-head">
+                <h2 id="event-admin-home-title">Event Admin Workspace</h2>
+                <p class="muted" id="event-admin-home-desc" style="font-size:0.8rem;">Manage event settings, attendance &amp; rounds.</p>
+              </div>
+
+              <div class="ea-nav-group-label">Workspace Menu</div>
+              <div class="ea-nav-list">
+                <button type="button" class="ea-nav-btn active" data-ea-nav="overview" onclick="selectEventAdminSection('overview')">
+                  <span class="ea-nav-btn-label">Overview</span>
+                </button>
+                <button type="button" class="ea-nav-btn" data-ea-nav="team-size" onclick="selectEventAdminSection('team-size')">
+                  <span class="ea-nav-btn-label">Team Size (Min / Max)</span>
+                  <span class="ea-nav-badge" id="ea-nav-team-badge">1</span>
+                </button>
+                <button type="button" class="ea-nav-btn" data-ea-nav="attendance" onclick="selectEventAdminSection('attendance')">
+                  <span class="ea-nav-btn-label">Participants &amp; Attendance</span>
+                  <span class="ea-nav-badge" id="ea-nav-participants-count">0</span>
+                </button>
+                <button type="button" class="ea-nav-btn" data-ea-nav="add-round" onclick="selectEventAdminSection('add-round')">
+                  <span class="ea-nav-btn-label">+ Add Event Round</span>
+                </button>
+              </div>
+
+              <div class="ea-nav-group-label" style="margin-top:8px;">
+                <span>Event Rounds</span>
+                <span class="ea-nav-badge" id="ea-rounds-count">0</span>
+              </div>
+              <div id="ea-round-tabs" class="ea-nav-list"></div>
+            </aside>
+
+            <div class="ea-main">
+              <div class="ea-panel active" data-ea-panel="overview">
+                <div class="card">
+                  <div class="card-header" style="margin-bottom:14px;">
+                    <div>
+                      <h2>Event Summary</h2>
+                      <p class="muted">Select any item from the left menu or click a round to manage questions or paper marks.</p>
+                    </div>
+                    <span id="ea-overview-team-badge" class="pill pill-blue">Team: 1 (Solo)</span>
+                  </div>
+                  <div class="kpi-grid" style="margin-bottom:16px;">
+                    <div class="kpi-card">
+                      <div class="kpi-label">Total Participants</div>
+                      <div class="kpi-value" id="ea-stat-total">0</div>
+                    </div>
+                    <div class="kpi-card">
+                      <div class="kpi-label">Present</div>
+                      <div class="kpi-value" id="ea-stat-present" style="color:var(--success);">0</div>
+                    </div>
+                    <div class="kpi-card">
+                      <div class="kpi-label">Absent</div>
+                      <div class="kpi-value" id="ea-stat-absent" style="color:var(--danger);">0</div>
+                    </div>
+                    <div class="kpi-card">
+                      <div class="kpi-label">Rounds</div>
+                      <div class="kpi-value" id="ea-stat-rounds">0</div>
+                    </div>
+                  </div>
+                  <div class="inline-controls no-print">
+                    <button type="button" class="btn btn-secondary" onclick="selectEventAdminSection('attendance')">Open Participants &amp; Attendance</button>
+                    <button type="button" class="btn btn-ghost" onclick="selectEventAdminSection('team-size')">Set Min / Max Team Size</button>
+                    <button type="button" class="btn btn-primary" onclick="selectEventAdminSection('add-round')">+ Add Event Round</button>
+                  </div>
+                </div>
+
+                <div class="card no-print">
+                  <div class="card-header" style="margin-bottom:0;align-items:center;">
+                    <div>
+                      <h2>Student Quiz Link (This Event)</h2>
+                      <p class="muted">Separate Student Quiz Website link for this event only. When you Start an Online Round, students using this link see that round's questions.</p>
+                      <code id="ea-event-quiz-url" style="display:inline-block;margin-top:6px;word-break:break-all;"></code>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" id="ea-copy-event-quiz-btn" class="btn btn-primary">Copy Student Quiz Link</button>
+                      <a id="ea-open-event-quiz-link" href="/quiz.html" target="_blank" class="btn btn-secondary">Open Quiz &rarr;</a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ea-panel" data-ea-panel="team-size">
+                <div class="card no-print">
+                  <div class="card-header">
+                    <div>
+                      <h2>Team Size Settings (Min &amp; Max Participants)</h2>
+                      <p class="muted">Set minimum and maximum participants per team. The Registration Form shows participant name boxes automatically.</p>
+                    </div>
+                    <span id="ea-team-size-badge" class="pill pill-blue">Team: 1 (Solo)</span>
+                  </div>
+                  <form id="ea-team-size-form" class="form-grid">
+                    <div class="field">
+                      <label for="ea-min-team">Min Participants / Team *</label>
+                      <input id="ea-min-team" type="number" min="0" value="0" required />
+                    </div>
+                    <div class="field">
+                      <label for="ea-max-team">Max Participants / Team *</label>
+                      <input id="ea-max-team" type="number" min="0" value="1" required />
+                    </div>
+                    <div class="field full form-actions">
+                      <button type="submit" class="btn btn-primary" id="ea-team-size-save-btn">Save Team Size</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+
+              <div class="ea-panel" data-ea-panel="attendance">
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <h2>Event Participants &amp; Attendance</h2>
+                      <p class="muted">View participants registered in this project and mark Present / Absent attendance for your event.</p>
+                    </div>
+                    <div class="inline-controls no-print">
+                      <select id="ea-attendance-filter">
+                        <option value="">All Status</option>
+                        <option value="PRESENT">Present</option>
+                        <option value="ABSENT">Absent</option>
+                        <option value="REGISTERED">Not Marked</option>
+                      </select>
+                      <input id="ea-participant-search" type="search" placeholder="Search participants..." />
+                    </div>
+                  </div>
+                  <div class="table-wrap">
+                    <table>
+                      <thead id="ea-participants-head"></thead>
+                      <tbody id="ea-participants-body"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ea-panel" data-ea-panel="add-round">
+                <div class="card no-print">
+                  <div class="card-header">
+                    <div>
+                      <h2 id="ea-round-form-title">Add Event Round</h2>
+                      <p class="muted">First choose whether this round runs <strong>Online</strong> (with shuffled questions &amp; options) or on <strong>Paper</strong> (enter marks directly per team).</p>
+                    </div>
+                    <button type="button" id="ea-round-reset-btn" class="btn btn-ghost hidden">Cancel Edit</button>
+                  </div>
+                  <form id="ea-round-form" class="form-grid">
+                    <input type="hidden" id="ea-round-edit-id" />
+                    <div class="field">
+                      <label for="ea-round-mode">How is this Round Maintained? *</label>
+                      <select id="ea-round-mode">
+                        <option value="ONLINE">Online (Questions &amp; Options with Shuffle)</option>
+                        <option value="PAPER">Paper (Enter Marks for Each Team)</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="ea-round-name">Round Name *</label>
+                      <input id="ea-round-name" type="text" placeholder="e.g. Round 1 (Prelims), Round 2..." required />
+                    </div>
+                    <div class="field">
+                      <label for="ea-round-max">Max Marks</label>
+                      <input id="ea-round-max" type="number" min="1" step="any" value="100" />
+                    </div>
+                    <div id="ea-round-online-opts" class="field">
+                      <label for="ea-round-duration">Online Quiz Time (mins)</label>
+                      <input id="ea-round-duration" type="number" min="1" value="15" />
+                    </div>
+                    <div id="ea-round-shuffle-opts" class="field full">
+                      <div class="inline-controls">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                          <input id="ea-round-shuffle-q" type="checkbox" checked style="width:auto;" />
+                          <span>Shuffle Questions for each participant</span>
+                        </label>
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-left:14px;">
+                          <input id="ea-round-shuffle-opt" type="checkbox" checked style="width:auto;" />
+                          <span>Shuffle Options (A/B/C/D) for each question</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="field full">
+                      <button type="submit" class="btn btn-primary" id="ea-round-submit-btn">+ Add Round</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+
+              <div class="ea-panel" data-ea-panel="round">
+                <div class="card">
+                  <div id="ea-active-round-panel"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: EVENTS & PER-EVENT ADMINS -->
+      <section id="tab-events" class="tab-panel">
+        <div class="no-print" style="margin-bottom:14px;">
+          <button type="button" class="btn btn-ghost" onclick="switchTab('overview')">&larr; Back to Home</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 id="event-form-title">Add Event</h2>
+              <p class="muted">Create an event below, then create Admin usernames &amp; passwords directly inside each event.</p>
+            </div>
+            <button type="button" id="event-reset-btn" class="btn btn-ghost hidden">Cancel Edit</button>
+          </div>
+          <form id="event-form" class="form-grid">
+            <input type="hidden" id="event-id" />
+            <div class="field">
+              <label for="event-name">Event Name *</label>
+              <input id="event-name" type="text" placeholder="e.g. Quiz, Best Manager, AdZap" required />
+            </div>
+            <div class="field">
+              <label for="event-code">Event Code (optional)</label>
+              <input id="event-code" type="text" placeholder="Auto if blank (e.g. QZ)" maxlength="8" />
+            </div>
+            <div class="field full form-actions">
+              <button type="submit" class="btn btn-primary" id="event-submit-btn">+ Add Event</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Events &amp; Event Admins (<span id="events-count">0</span>)</h2>
+              <p class="muted">Each event has its own Admin username &amp; password creator, and lets you add more admins inside the same event.</p>
+            </div>
+          </div>
+          <div id="events-list" class="event-cards"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: CUSTOM REGISTRATION FORM & RESPONSES -->
+      <section id="tab-registrations" class="tab-panel">
+        <div class="card no-print">
+          <div class="card-header" style="margin-bottom:0;align-items:center;">
+            <div>
+              <h2>Connected Registration Form Link</h2>
+              <p class="muted">Participants open this link to fill out your custom registration questions below.</p>
+              <code id="tab3-reg-url" style="display:inline-block;margin-top:6px;"></code>
+            </div>
+            <div class="inline-controls">
+              <button type="button" id="tab3-copy-reg-btn" class="btn btn-primary">Copy Registration Link</button>
+              <a id="tab3-open-reg-link" href="/register.html" target="_blank" class="btn btn-secondary">Open Registration Form ↗</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="split-layout">
+          <div id="form-builder-card" class="card no-print">
+            <div class="card-header">
+              <h2 id="field-form-title">Add Question / Field to Registration Form</h2>
+              <button type="button" id="field-reset-btn" class="btn btn-ghost hidden">Cancel Edit</button>
+            </div>
+            <form id="reg-field-form" class="form-grid">
+              <input type="hidden" id="field-edit-id" />
+              <div class="field full">
+                <label for="field-label">Question / Field Label *</label>
+                <input id="field-label" type="text" placeholder="e.g. What is your College Name?" required />
+              </div>
+              <div class="field">
+                <label for="field-type">Answer Type</label>
+                <select id="field-type">
+                  <option value="TEXT">Short Text</option>
+                  <option value="TEXTAREA">Long Text / Paragraph</option>
+                  <option value="NUMBER">Number</option>
+                  <option value="PHONE">Phone Number</option>
+                  <option value="EMAIL">Email</option>
+                  <option value="SELECT">Dropdown Options</option>
+                  <option value="EVENT_TEAM">Event &amp; Team Participant Names</option>
+                </select>
+              </div>
+              <div id="field-placeholder-wrap" class="field">
+                <label for="field-placeholder">Hint / Placeholder (optional)</label>
+                <input id="field-placeholder" type="text" placeholder="e.g. Enter full college name" />
+              </div>
+              <div id="field-options-wrap" class="field full hidden">
+                <label for="field-options">Dropdown Options (comma-separated) *</label>
+                <input id="field-options" type="text" placeholder="e.g. B.Com, BBA, M.Com" />
+              </div>
+              <div id="field-number-bounds" class="field full hidden" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                <div class="field">
+                  <label for="field-min">Minimum Value (optional)</label>
+                  <input id="field-min" type="number" step="any" placeholder="e.g. 1" />
+                </div>
+                <div class="field">
+                  <label for="field-max">Maximum Value (optional)</label>
+                  <input id="field-max" type="number" step="any" placeholder="e.g. 100" />
+                </div>
+              </div>
+              <div class="field full">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                  <input id="field-required" type="checkbox" checked style="width:auto;" />
+                  <span>Required question</span>
+                </label>
+              </div>
+              <div class="field full">
+                <button type="submit" class="btn btn-primary" id="field-submit-btn">+ Add Field to Form</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Registration Form Fields (<span id="reg-fields-count">0</span>)</h2>
+                <p class="muted">Shown in this exact order on the Registration Link.</p>
+              </div>
+            </div>
+            <div id="reg-fields-list" class="event-cards"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Submitted Registrations</h2>
+              <p class="muted">View and edit participant responses submitted from your registration form.</p>
+            </div>
+            <div class="inline-controls no-print">
+              <select id="filter-reg-event">
+                <option value="">All Events</option>
+              </select>
+              <input id="filter-reg-search" type="search" placeholder="Search responses..." />
+              <button type="button" id="export-all-regs-btn" class="btn btn-secondary">Export CSV</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead id="registrations-head"></thead>
+              <tbody id="registrations-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="edit-reg-card" class="card hidden no-print">
+          <div class="card-header">
+            <div>
+              <h2 id="edit-reg-title">Edit Registration Response</h2>
+              <p class="muted">Edit any participant answer or attendance status.</p>
+            </div>
+            <button type="button" id="cancel-edit-reg-btn" class="btn btn-ghost">Cancel</button>
+          </div>
+          <form id="edit-reg-form" class="form-grid">
+            <input type="hidden" id="edit-reg-id" />
+            <div id="edit-reg-custom-fields" class="field full"></div>
+            <div class="field">
+              <label for="edit-reg-checkin">Attendance</label>
+              <select id="edit-reg-checkin">
+                <option value="REGISTERED">Registered</option>
+                <option value="CHECKED_IN">Checked-In</option>
+                <option value="ABSENT">Absent</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="edit-reg-remarks">Desk Notes</label>
+              <input id="edit-reg-remarks" type="text" />
+            </div>
+            <div class="field full">
+              <button type="submit" class="btn btn-primary">Save Changes</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB 4: SCORING & SHORTLIST -->
+      <section id="tab-shortlist" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Preliminary Scoring &amp; Finalist Shortlisting</h2>
+              <p class="muted" id="shortlist-meta">Select an event to enter preliminary marks and shortlist top qualifiers for finals.</p>
+            </div>
+            <div class="inline-controls no-print">
+              <select id="shortlist-event-select"></select>
+              <button type="button" id="auto-shortlist-btn" class="btn btn-primary">Auto-Shortlist Top N</button>
+              <button type="button" id="export-csv-btn" class="btn btn-secondary">Export CSV to D:\</button>
+              <button type="button" id="print-shortlist-btn" class="btn btn-ghost">Print Sheet</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Lot No.</th>
+                  <th>College / Dept</th>
+                  <th>Participant / Team</th>
+                  <th>Check-In</th>
+                  <th>Prelim Score</th>
+                  <th>Tie-Breaker</th>
+                  <th>Evaluator Remarks</th>
+                  <th>Qualification</th>
+                  <th class="no-print">Save / Override</th>
+                </tr>
+              </thead>
+              <tbody id="shortlist-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: OWNER - CREATE REGISTRATION ADMINS & CONNECTED LINKS -->
+      <section id="tab-admins" class="tab-panel">
+        <div class="no-print" style="margin-bottom:14px;">
+          <button type="button" class="btn btn-ghost" onclick="switchTab('overview')">&larr; Back to Home</button>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Connected Public Links for This Project</h2>
+              <p class="muted">Share these links directly with colleges, teams, and students.</p>
+            </div>
+          </div>
+          <div class="storage-grid">
+            <div>
+              <span class="label">Participant Registration Link (Connected to This Project)</span>
+              <code id="tab5-reg-url" style="display:block;margin-bottom:8px;word-break:break-all;"></code>
+              <div class="inline-controls">
+                <button type="button" id="tab5-copy-reg-btn" class="btn btn-sm btn-primary">Copy Registration Link</button>
+                <a id="tab5-open-reg-link" href="/register.html" target="_blank" class="btn btn-sm btn-secondary">Open Form ↗</a>
+              </div>
+            </div>
+            <div>
+              <span class="label">Student Online Preliminary Quiz Link</span>
+              <code id="tab5-quiz-url" style="display:block;margin-bottom:8px;word-break:break-all;"></code>
+              <div class="inline-controls">
+                <button type="button" id="tab5-copy-quiz-btn" class="btn btn-sm btn-primary">Copy Quiz Link</button>
+                <a id="tab5-open-quiz-link" href="/quiz.html" target="_blank" class="btn btn-sm btn-secondary">Open Quiz Portal ↗</a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="split-layout">
+          <div class="card">
+            <div class="card-header">
+              <h2 id="admin-form-title">Create Registration Admin (by Owner)</h2>
+              <button type="button" id="admin-reset-btn" class="btn btn-ghost hidden">Cancel Edit</button>
+            </div>
+            <form id="admin-form" class="form-grid">
+              <input type="hidden" id="admin-edit-id" />
+              <div class="field full">
+                <label for="admin-fullname">Full Name *</label>
+                <input id="admin-fullname" type="text" placeholder="e.g. Dr. Meena Devi" required />
+              </div>
+              <div class="field">
+                <label for="admin-username">Username (created by Owner) *</label>
+                <input id="admin-username" type="text" placeholder="e.g. regadmin1" required />
+              </div>
+              <div class="field">
+                <label for="admin-role">Account Role</label>
+                <select id="admin-role">
+                  <option value="REG_ADMIN">Registration Admin (See/Edit Details &amp; Content Box)</option>
+                  <option value="OWNER">Co-Owner (Full Access)</option>
+                  <option value="VIEWER">Viewer (See Only)</option>
+                </select>
+              </div>
+              <div class="field full">
+                <label for="admin-password" id="admin-password-label">Password (created by Owner, min 4 chars) *</label>
+                <input id="admin-password" type="password" minlength="4" placeholder="Enter password" required />
+              </div>
+              <div class="field full">
+                <button type="submit" class="btn btn-primary" id="admin-submit-btn">+ Create Admin Account</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Owner &amp; Registration Admin Accounts</h2>
+                <p class="muted">Registration Admins sign in with the username &amp; password created by the Owner to see/edit registrations and add content boxes.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Username</th>
+                    <th>Role</th>
+                    <th class="no-print">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="admins-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

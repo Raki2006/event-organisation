@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Event Registration Form</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand-badge">REG</div>
+      <div>
+        <h1 id="reg-project-title">Event Registration</h1>
+        <p class="subtitle" id="reg-project-subtitle">College Preliminary Round Registration</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a id="reg-quiz-link" href="/quiz.html" class="btn btn-secondary">Student Quiz Portal ↗</a>
+    </div>
+  </header>
+
+  <main class="quiz-shell">
+    <section id="reg-error-card" class="card hidden">
+      <h2>Registration Link Unavailable</h2>
+      <p id="reg-load-error" class="muted" style="color:#b91c1c;"></p>
+    </section>
+
+    <div id="public-content-boxes"></div>
+
+    <section id="reg-form-card" class="card">
+      <div class="card-header">
+        <div>
+          <h2>Registration Form</h2>
+          <p class="muted">Fill in the details below and submit to receive your Lot / Chest Number.</p>
+        </div>
+      </div>
+
+      <form id="public-reg-form" class="form-grid">
+        <div id="pub-custom-fields" class="field full"></div>
+
+        <div class="field full">
+          <button type="submit" id="pub-submit-btn" class="btn btn-primary btn-lg">Submit Registration</button>
+        </div>
+      </form>
+      <p id="pub-submit-error" class="muted" style="color:#b91c1c;margin-top:10px;"></p>
+    </section>
+
+    <section id="reg-success-card" class="card hidden">
+      <h2>Registration Confirmed</h2>
+      <p style="font-size:1.1rem;margin:10px 0;">
+        Your Lot / Chest Number: <strong id="confirmed-lot" style="font-size:1.35rem;color:#1d4ed8;"></strong>
+      </p>
+      <p id="confirmed-details" class="muted"></p>
+      <div id="confirmed-answers-list" style="margin-top:12px;"></div>
+      <div class="inline-controls" style="margin-top:16px;">
+        <button type="button" id="register-another-btn" class="btn btn-primary">Submit Another Response</button>
+        <a id="confirmed-quiz-btn" href="/quiz.html" class="btn btn-secondary hidden">Go to Preliminary Quiz &rarr;</a>
+      </div>
+    </section>
+  </main>
+
+  <script src="/register.js"></script>
+</body>
+</html>
