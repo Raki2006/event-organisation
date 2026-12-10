@@ -327,7 +327,10 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS registrations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER NOT NULL,
-    lot_number TEXT NOT NULL,
+    reg_number TEXT NOT NULL DEFAULT '',
+    lot_number TEXT NOT NULL DEFAULT '',
+    lot_name TEXT DEFAULT '',
+    submission_id TEXT DEFAULT NULL,
     event_id INTEGER NULL,
     college_id INTEGER NULL,
     participant_name TEXT NOT NULL DEFAULT '',
@@ -336,15 +339,19 @@ const SCHEMA_STATEMENTS = [
     phone TEXT DEFAULT '',
     email TEXT DEFAULT '',
     custom_answers_json TEXT NOT NULL DEFAULT '{}',
-    checkin_status TEXT NOT NULL CHECK(checkin_status IN ('REGISTERED', 'CHECKED_IN', 'ABSENT')) DEFAULT 'REGISTERED',
+    payment_method TEXT NOT NULL CHECK(payment_method IN ('', 'CASH', 'GPAY')) DEFAULT '',
+    checkin_status TEXT NOT NULL CHECK(checkin_status IN ('REGISTERED', 'CHECKED_IN', 'CHECKED_OUT', 'ABSENT')) DEFAULT 'REGISTERED',
+    checked_in_at DATETIME DEFAULT NULL,
+    checked_out_at DATETIME DEFAULT NULL,
     prelim_score REAL DEFAULT NULL,
     tie_breaker_score REAL NOT NULL DEFAULT 0,
     remarks TEXT DEFAULT '',
     qualification_status TEXT NOT NULL CHECK(qualification_status IN ('PENDING', 'QUALIFIED', 'NOT_QUALIFIED')) DEFAULT 'PENDING',
     manual_override INTEGER NOT NULL DEFAULT 0,
+    prize_position TEXT NOT NULL CHECK(prize_position IN ('', '1ST', '2ND', '3RD', 'CONSOLATION')) DEFAULT '',
+    prize_note TEXT DEFAULT '',
     quiz_submitted_at DATETIME DEFAULT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(project_id, lot_number),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
     FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
     FOREIGN KEY (college_id) REFERENCES colleges(id) ON DELETE CASCADE
@@ -479,6 +486,15 @@ const SCHEMA_STATEMENTS = [
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+  )`,
+  `CREATE TABLE IF NOT EXISTS registration_confirmations (
+    project_id INTEGER PRIMARY KEY,
+    message_type TEXT NOT NULL DEFAULT 'info',
+    image_data TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   )`
 ];
 
@@ -545,13 +561,33 @@ async function createDatabase(options = {}) {
   }
 
   const regCols = await db.all('PRAGMA table_info(registrations)');
-  if (!regCols.some((c) => c.name === 'custom_answers_json')) {
+  const regMeta = await db.get("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'registrations'");
+  const needsRegRebuild = Boolean(
+    !regCols.some((c) => c.name === 'custom_answers_json') ||
+    !regCols.some((c) => c.name === 'reg_number') ||
+    !regCols.some((c) => c.name === 'payment_method') ||
+    !regCols.some((c) => c.name === 'lot_name') ||
+    !regCols.some((c) => c.name === 'checked_in_at') ||
+    !regCols.some((c) => c.name === 'checked_out_at') ||
+    !regCols.some((c) => c.name === 'prize_position') ||
+    !regCols.some((c) => c.name === 'prize_note') ||
+    (regMeta && regMeta.sql && (
+      /UNIQUE\s*\(\s*project_id\s*,\s*lot_number/i.test(regMeta.sql) ||
+      !regMeta.sql.includes("'CHECKED_OUT'")
+    ))
+  );
+  const hadRegNumberBefore = regCols.some((c) => c.name === 'reg_number');
+  if (needsRegRebuild) {
+    const colSet = new Set(regCols.map((c) => c.name));
     await db.execStatements([
       'PRAGMA foreign_keys = OFF',
       `CREATE TABLE registrations_new (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         project_id INTEGER NOT NULL,
-        lot_number TEXT NOT NULL,
+        reg_number TEXT NOT NULL DEFAULT '',
+        lot_number TEXT NOT NULL DEFAULT '',
+        lot_name TEXT DEFAULT '',
+        submission_id TEXT DEFAULT NULL,
         event_id INTEGER NULL,
         college_id INTEGER NULL,
         participant_name TEXT NOT NULL DEFAULT '',
@@ -560,33 +596,89 @@ async function createDatabase(options = {}) {
         phone TEXT DEFAULT '',
         email TEXT DEFAULT '',
         custom_answers_json TEXT NOT NULL DEFAULT '{}',
-        checkin_status TEXT NOT NULL CHECK(checkin_status IN ('REGISTERED', 'CHECKED_IN', 'ABSENT')) DEFAULT 'REGISTERED',
+        payment_method TEXT NOT NULL CHECK(payment_method IN ('', 'CASH', 'GPAY')) DEFAULT '',
+        checkin_status TEXT NOT NULL CHECK(checkin_status IN ('REGISTERED', 'CHECKED_IN', 'CHECKED_OUT', 'ABSENT')) DEFAULT 'REGISTERED',
+        checked_in_at DATETIME DEFAULT NULL,
+        checked_out_at DATETIME DEFAULT NULL,
         prelim_score REAL DEFAULT NULL,
         tie_breaker_score REAL NOT NULL DEFAULT 0,
         remarks TEXT DEFAULT '',
         qualification_status TEXT NOT NULL CHECK(qualification_status IN ('PENDING', 'QUALIFIED', 'NOT_QUALIFIED')) DEFAULT 'PENDING',
         manual_override INTEGER NOT NULL DEFAULT 0,
+        prize_position TEXT NOT NULL CHECK(prize_position IN ('', '1ST', '2ND', '3RD', 'CONSOLATION')) DEFAULT '',
+        prize_note TEXT DEFAULT '',
         quiz_submitted_at DATETIME DEFAULT NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE(project_id, lot_number),
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
         FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
         FOREIGN KEY (college_id) REFERENCES colleges(id) ON DELETE CASCADE
       )`,
       `INSERT INTO registrations_new (
-        id, project_id, lot_number, event_id, college_id, participant_name, team_members,
-        department, phone, email, custom_answers_json, checkin_status, prelim_score,
-        tie_breaker_score, remarks, qualification_status, manual_override, quiz_submitted_at, created_at
+        id, project_id, reg_number, lot_number, lot_name, submission_id, event_id, college_id, participant_name, team_members,
+        department, phone, email, custom_answers_json, payment_method, checkin_status, checked_in_at, checked_out_at,
+        prelim_score, tie_breaker_score, remarks, qualification_status, manual_override, prize_position, prize_note, quiz_submitted_at, created_at
       )
       SELECT
-        id, project_id, lot_number, event_id, college_id, participant_name, team_members,
-        department, phone, email, '{}', checkin_status, prelim_score,
-        tie_breaker_score, remarks, qualification_status, manual_override, quiz_submitted_at, created_at
+        id,
+        project_id,
+        ${colSet.has('reg_number') ? "COALESCE(reg_number, '')" : "''"},
+        COALESCE(lot_number, ''),
+        ${colSet.has('lot_name') ? "COALESCE(lot_name, '')" : "''"},
+        ${colSet.has('submission_id') ? 'submission_id' : 'NULL'},
+        event_id,
+        college_id,
+        participant_name,
+        team_members,
+        department,
+        phone,
+        email,
+        ${colSet.has('custom_answers_json') ? "COALESCE(custom_answers_json, '{}')" : "'{}'"},
+        ${colSet.has('payment_method') ? "COALESCE(payment_method, '')" : "''"},
+        checkin_status,
+        ${colSet.has('checked_in_at') ? 'checked_in_at' : 'NULL'},
+        ${colSet.has('checked_out_at') ? 'checked_out_at' : 'NULL'},
+        prelim_score,
+        tie_breaker_score,
+        remarks,
+        qualification_status,
+        manual_override,
+        ${colSet.has('prize_position') ? "COALESCE(prize_position, '')" : "''"},
+        ${colSet.has('prize_note') ? "COALESCE(prize_note, '')" : "''"},
+        quiz_submitted_at,
+        created_at
       FROM registrations`,
       'DROP TABLE registrations',
       'ALTER TABLE registrations_new RENAME TO registrations',
       'PRAGMA foreign_keys = ON'
     ]);
+  }
+
+  // Backfill reg_number (REG-001, ...) for any pre-existing registrations that don't have one yet
+  if (!hadRegNumberBefore) {
+    const existingRegs = await db.all(
+      'SELECT id, project_id, reg_number, lot_number, submission_id FROM registrations ORDER BY project_id ASC, id ASC'
+    );
+    const projectCounter = new Map();
+    const subRegNumber = new Map();
+    for (const r of existingRegs) {
+      if (r.reg_number) continue;
+      const subKey = r.submission_id ? `${r.project_id}|${r.submission_id}` : `row:${r.id}`;
+      let regNum = subRegNumber.get(subKey);
+      if (!regNum) {
+        const nextIdx = (projectCounter.get(r.project_id) || 0) + 1;
+        projectCounter.set(r.project_id, nextIdx);
+        regNum = `REG-${String(nextIdx).padStart(3, '0')}`;
+        subRegNumber.set(subKey, regNum);
+      }
+      // Clear auto-generated LOT-xxx placeholders so Check-In assigns real Lot No. & Lot Name
+      const nextLot = /^LOT-\d+$/i.test(String(r.lot_number || '')) ? '' : (r.lot_number || '');
+      await db.run(
+        'UPDATE registrations SET reg_number = ?, lot_number = ? WHERE id = ?',
+        regNum,
+        nextLot,
+        r.id
+      );
+    }
   }
 
   const eventCols = (await db.all('PRAGMA table_info(events)')).map((c) => c.name);

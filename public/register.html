@@ -15,9 +15,6 @@
         <p class="subtitle" id="reg-project-subtitle">College Preliminary Round Registration</p>
       </div>
     </div>
-    <div class="topbar-actions">
-      <a id="reg-quiz-link" href="/quiz.html" class="btn btn-secondary">Student Quiz Portal ↗</a>
-    </div>
   </header>
 
   <main class="quiz-shell">
@@ -32,7 +29,7 @@
       <div class="card-header">
         <div>
           <h2>Registration Form</h2>
-          <p class="muted">Fill in the details below and submit to receive your Lot / Chest Number.</p>
+          <p class="muted">Complete the form, review your registration details, then confirm submission.</p>
         </div>
       </div>
 
@@ -40,22 +37,41 @@
         <div id="pub-custom-fields" class="field full"></div>
 
         <div class="field full">
-          <button type="submit" id="pub-submit-btn" class="btn btn-primary btn-lg">Submit Registration</button>
+          <button type="submit" id="pub-submit-btn" class="btn btn-primary btn-lg">Preview Registration</button>
         </div>
       </form>
       <p id="pub-submit-error" class="muted" style="color:#b91c1c;margin-top:10px;"></p>
     </section>
 
+    <section id="reg-preview-card" class="card hidden" aria-live="polite">
+      <div class="card-header">
+        <div>
+          <h2>Review Your Registration</h2>
+          <p class="muted">Check the details below before submitting. Use Edit to make changes.</p>
+        </div>
+      </div>
+      <div id="reg-preview-summary" class="registration-preview-summary"></div>
+      <p id="pub-preview-error" class="error-text hidden" role="alert"></p>
+      <div class="inline-controls">
+        <button type="button" class="btn btn-secondary" id="reg-preview-edit-btn">Edit Details</button>
+        <button type="button" class="btn btn-primary" id="reg-preview-confirm-btn">Confirm &amp; Submit Registration</button>
+      </div>
+    </section>
+
     <section id="reg-success-card" class="card hidden">
-      <h2>Registration Confirmed</h2>
+      <h2>Registration Submitted</h2>
       <p style="font-size:1.1rem;margin:10px 0;">
-        Your Lot / Chest Number: <strong id="confirmed-lot" style="font-size:1.35rem;color:#1d4ed8;"></strong>
+        Your Registration Number: <strong id="confirmed-lot" style="font-size:1.35rem;color:#1d4ed8;"></strong>
       </p>
       <p id="confirmed-details" class="muted"></p>
+      <section id="participant-confirmation" class="participant-confirmation success-confirmation hidden" aria-live="polite">
+        <span id="participant-confirmation-type" class="confirmation-type confirmation-type--info"></span>
+        <img id="participant-confirmation-image" class="confirmation-image hidden" alt="Additional information for participants" />
+        <p id="participant-confirmation-message" class="confirmation-message"></p>
+      </section>
       <div id="confirmed-answers-list" style="margin-top:12px;"></div>
       <div class="inline-controls" style="margin-top:16px;">
         <button type="button" id="register-another-btn" class="btn btn-primary">Submit Another Response</button>
-        <a id="confirmed-quiz-btn" href="/quiz.html" class="btn btn-secondary hidden">Go to Preliminary Quiz &rarr;</a>
       </div>
     </section>
   </main>

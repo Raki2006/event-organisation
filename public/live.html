@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Live Event Actions</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    body { background:#eef5ff; }
+    .live-shell { max-width:1180px; margin:0 auto; padding:24px; }
+    .live-header { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:20px; }
+    .live-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
+    .live-event { background:white; border:1px solid #dce6f4; border-radius:16px; padding:18px; box-shadow:0 8px 24px rgba(15,35,70,.06); }
+    .live-event h3 { margin:0 0 12px; }
+    .metric-row { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+    .metric { border-radius:12px; padding:12px 8px; text-align:center; background:#f7f9fc; }
+    .metric strong { display:block; font-size:24px; }
+    .metric.present { background:#ecfdf3; color:#15803d; }
+    .metric.absent { background:#fff1f2; color:#be123c; }
+    .metric.registered { background:#eff6ff; color:#1d4ed8; }
+    .actions-card { margin-top:18px; background:white; border-radius:16px; border:1px solid #dce6f4; padding:18px; }
+    .action-row { display:flex; justify-content:space-between; gap:12px; align-items:center; border-bottom:1px solid #edf2f7; padding:12px 0; }
+    .action-row:last-child { border-bottom:0; }
+    .status { border-radius:999px; padding:5px 10px; font-size:12px; font-weight:800; }
+    .status.present { background:#dcfce7; color:#166534; }
+    .status.absent { background:#ffe4e6; color:#9f1239; }
+    .status.registered { background:#dbeafe; color:#1e40af; }
+    .live-dot { width:9px; height:9px; border-radius:50%; background:#22c55e; display:inline-block; margin-right:7px; box-shadow:0 0 0 5px #dcfce7; }
+  </style>
+</head>
+<body>
+  <main class="live-shell">
+    <header class="live-header">
+      <div>
+        <p class="subtitle"><span class="live-dot"></span><span id="live-state">Connecting live</span></p>
+        <h1 id="live-title">Live Event Actions</h1>
+      </div>
+      <div class="inline-controls">
+        <select id="project-select" aria-label="Choose project"></select>
+        <button id="refresh-btn" class="btn btn-secondary" type="button">Refresh</button>
+      </div>
+    </header>
+    <section id="event-grid" class="live-grid"></section>
+    <section class="actions-card">
+      <div class="card-header"><div><h2>Recent Live Actions</h2><p class="muted">Updates automatically every 3 seconds.</p></div></div>
+      <div id="action-list"><p class="muted">Waiting for attendance updates...</p></div>
+    </section>
+  </main>
+  <script>
+    const grid = document.getElementById('event-grid');
+    const actionList = document.getElementById('action-list');
+    const projectSelect = document.getElementById('project-select');
+    const liveState = document.getElementById('live-state');
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+    }
+
+    async function loadProjects() {
+      const response = await fetch('/api/public/projects');
+      const data = await response.json();
+      projectSelect.innerHTML = (data.projects || []).map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+      const urlProject = Number(new URL(location.href).searchParams.get('projectId') || 0);
+      if (urlProject && (data.projects || []).some(p => p.id === urlProject)) projectSelect.value = String(urlProject);
+      if (projectSelect.value) await loadLive();
+    }
+
+    async function loadLive() {
+      const projectId = projectSelect.value;
+      if (!projectId) return;
+      try {
+        const response = await fetch(`/api/public/live-actions?projectId=${encodeURIComponent(projectId)}`, {cache:'no-store'});
+        if (!response.ok) throw new Error((await response.json()).error || 'Unable to load live actions');
+        const data = await response.json();
+        document.getElementById('live-title').textContent = data.project?.name || 'Live Event Actions';
+        liveState.textContent = `Live • Updated ${new Date(data.updatedAt).toLocaleTimeString()}`;
+        grid.innerHTML = (data.events || []).map(event => `
+          <article class="live-event">
+            <h3>${escapeHtml(event.name)} <span class="pill pill-blue">${escapeHtml(event.code)}</span></h3>
+            <div class="metric-row">
+              <div class="metric present"><strong>${event.present}</strong><span>Present</span></div>
+              <div class="metric absent"><strong>${event.absent}</strong><span>Absent</span></div>
+              <div class="metric registered"><strong>${event.registered}</strong><span>Registered</span></div>
+            </div>
+          </article>`).join('') || '<p class="muted">No events found.</p>';
+        actionList.innerHTML = (data.recent || []).map(action => `
+          <div class="action-row">
+            <div><strong>${escapeHtml(action.participant_name || action.lot_number)}</strong><br><span class="muted">${escapeHtml(action.event_name || 'All events')} • ${escapeHtml(action.updated_by || 'Committee')}</span></div>
+            <span class="status ${String(action.status).toLowerCase()}">${escapeHtml(action.status)}</span>
+          </div>`).join('') || '<p class="muted">Waiting for attendance updates...</p>';
+      } catch (error) {
+        liveState.textContent = 'Live connection paused';
+        actionList.innerHTML = `<p class="muted">${escapeHtml(error.message)}</p>`;
+      }
+    }
+
+    projectSelect.addEventListener('change', () => {
+      history.replaceState(null, '', `?projectId=${encodeURIComponent(projectSelect.value)}`);
+      loadLive();
+    });
+    document.getElementById('refresh-btn').addEventListener('click', loadLive);
+    loadProjects();
+    setInterval(loadLive, 3000);
+  </script>
+</body>
+</html>

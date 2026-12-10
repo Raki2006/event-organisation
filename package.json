@@ -1,11 +1,14 @@
 {
   "name": "college-event-organisation",
   "version": "1.0.0",
-  "description": "College Event Organisation & Preliminary Round Management System stored locally on D: drive",
+  "private": true,
+  "description": "College Event Organisation and Preliminary Round Management System",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "test": "node test_prelims.js"
+    "start": "node --env-file-if-exists=.env live-server.js",
+    "dev": "node --watch --env-file-if-exists=.env live-server.js",
+    "test": "node test_prelims.js",
+    "test:legacy": "node test_prelims.js"
   },
   "engines": {
     "node": ">=22.13.0"

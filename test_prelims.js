@@ -208,11 +208,60 @@ test('Owner setup, Owner-created Registration Admin, Content Boxes, Public Regis
     assert.equal(boxCreate.status, 201);
     const boxId = boxCreate.data.contentBox.id;
 
+    const savedConfirmation = await reqJson(baseUrl, '/api/registration-confirmation', {
+      method: 'PUT',
+      headers: { Cookie: regCookie },
+      body: JSON.stringify({
+        project_id: projectId,
+        message_type: 'announcement',
+        image_data: `data:image/png;base64,${Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64')}`,
+        message: 'Please arrive 30 minutes early.',
+        enabled: true
+      })
+    });
+    assert.equal(savedConfirmation.status, 200);
+    assert.equal(savedConfirmation.data.confirmation.message_type, 'announcement');
+    assert.equal(savedConfirmation.data.confirmation.message, 'Please arrive 30 minutes early.');
+    assert.equal(savedConfirmation.data.confirmation.enabled, true);
+
+    const imageAtLimit = Buffer.alloc(300 * 1024);
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(imageAtLimit);
+    const limitConfirmation = await reqJson(baseUrl, '/api/registration-confirmation', {
+      method: 'PUT',
+      headers: { Cookie: regCookie },
+      body: JSON.stringify({
+        project_id: projectId,
+        message_type: 'announcement',
+        image_data: `data:image/png;base64,${imageAtLimit.toString('base64')}`,
+        message: 'Please arrive 30 minutes early.',
+        enabled: true
+      })
+    });
+    assert.equal(limitConfirmation.status, 200);
+
+    const oversizedImage = Buffer.alloc(300 * 1024 + 1);
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(oversizedImage);
+    const tooLargeConfirmation = await reqJson(baseUrl, '/api/registration-confirmation', {
+      method: 'PUT',
+      headers: { Cookie: regCookie },
+      body: JSON.stringify({
+        project_id: projectId,
+        message_type: 'info',
+        image_data: `data:image/png;base64,${oversizedImage.toString('base64')}`,
+        message: '',
+        enabled: true
+      })
+    });
+    assert.equal(tooLargeConfirmation.status, 400);
+    assert.match(tooLargeConfirmation.data.error, /300 KB/);
+
     // 4. Connected Public Registration Link returns custom fields & accepts dynamic answers
     const pubInfo = await reqJson(baseUrl, `/api/public/register-info?projectId=${projectId}`);
     assert.equal(pubInfo.status, 200);
     assert.equal(pubInfo.data.fields.length, 4);
     assert.equal(pubInfo.data.fields[1].label, 'What is your College Name?');
+    assert.equal(pubInfo.data.confirmation.message, 'Please arrive 30 minutes early.');
+    assert.equal(pubInfo.data.confirmation.enabled, true);
 
     const belowMin = await reqJson(baseUrl, '/api/public/register', {
       method: 'POST',
@@ -281,6 +330,14 @@ test('Owner setup, Owner-created Registration Admin, Content Boxes, Public Regis
     assert.equal(regEdit.status, 200);
     assert.equal(regEdit.data.registration.participant_name, 'Student Public Edited');
     assert.equal(regEdit.data.registration.custom_answers[String(f3.data.field.id)], 'BBA');
+
+    const participantsAfterRegCheckin = await reqJson(baseUrl, `/api/events/${debateId}/participants`, {
+      headers: { Cookie: ownerCookie }
+    });
+    const checkedInParticipant = participantsAfterRegCheckin.data.participants.find(
+      (participant) => participant.id === pubReg1.data.registration.id
+    );
+    assert.equal(checkedInParticipant.attendance_status, 'PRESENT');
 
     const regScoreBlocked = await reqJson(baseUrl, `/api/registrations/${pubReg1.data.registration.id}`, {
       method: 'PATCH',
@@ -436,6 +493,10 @@ test('Owner setup, Owner-created Registration Admin, Content Boxes, Public Regis
     const eaStatus = await reqJson(baseUrl, '/api/auth/status', { headers: { Cookie: eaCookie } });
     assert.equal(eaStatus.status, 200);
     assert.equal(eaStatus.data.admin.event_name, 'Best Manager');
+    const eaConfirmationBlocked = await reqJson(baseUrl, `/api/registration-confirmation?projectId=${projectId}`, {
+      headers: { Cookie: eaCookie }
+    });
+    assert.equal(eaConfirmationBlocked.status, 403);
 
     const eaProjects = await reqJson(baseUrl, '/api/projects', { headers: { Cookie: eaCookie } });
     assert.equal(eaProjects.status, 200);
@@ -779,11 +840,16 @@ test('Owner setup, Owner-created Registration Admin, Content Boxes, Public Regis
     });
     assert.equal(debateRndRes.status, 201);
     const debateRoundId = debateRndRes.data.round.id;
-    await reqJson(baseUrl, `/api/rounds/${debateRoundId}/status`, {
+    const debateStartRes = await reqJson(baseUrl, `/api/rounds/${debateRoundId}/status`, {
       method: 'PATCH',
       headers: { Cookie: ownerCookie },
       body: JSON.stringify({ status: 'RUNNING' })
     });
+    assert.equal(debateStartRes.status, 200);
+    assert.equal(debateStartRes.data.round.status, 'RUNNING');
+
+    const bmRoundsAfterDebateStart = await reqJson(baseUrl, `/api/events/${bmId}/rounds`, { headers: { Cookie: eaCookie } });
+    assert.equal(bmRoundsAfterDebateStart.data.rounds.find((round) => round.id === onlineRound2Id).status, 'RUNNING');
 
     const bmQuizInfo = await reqJson(baseUrl, `/api/quiz/info?projectId=${projectId}&eventId=${bmId}`);
     assert.equal(bmQuizInfo.status, 200);
@@ -839,6 +905,13 @@ test('Owner setup, Owner-created Registration Admin, Content Boxes, Public Regis
       })
     });
     assert.equal(submitAfterStop.status, 403);
+
+    const selectRound2Team = await reqJson(baseUrl, `/api/rounds/${onlineRound2Id}/selection`, {
+      method: 'PATCH',
+      headers: { Cookie: eaCookie },
+      body: JSON.stringify({ registration_id: generalRegId, selection_status: 'SELECTED' })
+    });
+    assert.equal(selectRound2Team.status, 200);
 
     const paperRndRes = await reqJson(baseUrl, `/api/events/${bmId}/rounds`, {
       method: 'POST',
@@ -1102,6 +1175,179 @@ test('Owner setup, Owner-created Registration Admin, Content Boxes, Public Regis
     const eaZeroCheck = await reqJson(baseUrl, `/api/events/${teamEvId}/participants`, { headers: { Cookie: eaTeamCookie } });
     assert.equal(eaZeroCheck.status, 200);
     assert.equal(eaZeroCheck.data.event.min_team_size, 0);
+
+    // Owner has full edit parity with Event Admin + Registration Admin
+    const ownerTeamSize = await reqJson(baseUrl, `/api/events/${teamEvId}/team-size`, {
+      method: 'PATCH',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ min_team_size: 1, max_team_size: 4 })
+    });
+    assert.equal(ownerTeamSize.status, 200);
+    assert.equal(ownerTeamSize.data.event.min_team_size, 1);
+    assert.equal(ownerTeamSize.data.event.max_team_size, 4);
+
+    const ownerParts = await reqJson(baseUrl, `/api/events/${teamEvId}/participants`, { headers: { Cookie: ownerCookie } });
+    assert.equal(ownerParts.status, 200);
+    assert.ok(ownerParts.data.participants.length >= 2);
+
+    const ownerAtt = await reqJson(baseUrl, `/api/events/${teamEvId}/attendance`, {
+      method: 'PATCH',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ registration_id: validTeamReg.data.registration.id, status: 'PRESENT' })
+    });
+    assert.equal(ownerAtt.status, 200);
+
+    const ownerRound = await reqJson(baseUrl, `/api/events/${teamEvId}/rounds`, {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ name: 'Owner Round', mode: 'PAPER', max_score: 50 })
+    });
+    assert.equal(ownerRound.status, 201);
+    const ownerRoundId = ownerRound.data.round.id;
+
+    const ownerPaperScore = await reqJson(baseUrl, `/api/rounds/${ownerRoundId}/scores`, {
+      method: 'PATCH',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ registration_id: validTeamReg.data.registration.id, score: 42, remarks: 'Owner scored' })
+    });
+    assert.equal(ownerPaperScore.status, 200);
+
+    const ownerRoundSel = await reqJson(baseUrl, `/api/rounds/${ownerRoundId}/selection`, {
+      method: 'PATCH',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ registration_id: validTeamReg.data.registration.id, selection_status: 'SELECTED' })
+    });
+    assert.equal(ownerRoundSel.status, 200);
+
+    const ownerRegEdit = await reqJson(baseUrl, `/api/registrations/${validTeamReg.data.registration.id}`, {
+      method: 'PATCH',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ remarks: 'Edited by Owner' })
+    });
+    assert.equal(ownerRegEdit.status, 200);
+    assert.equal(ownerRegEdit.data.registration.remarks, 'Edited by Owner');
+
+    const indexHtmlRes = await fetch(`${baseUrl}/`);
+    assert.equal(indexHtmlRes.status, 200);
+    const indexHtml = await indexHtmlRes.text();
+    assert.ok(indexHtml.includes('id="tab-event-workspace"'));
+    assert.ok(indexHtml.includes('id="owner-workspace-event-select"'));
+    assert.ok(indexHtml.includes('id="home-reg-desk-box"'));
+
+    const appJsRes = await fetch(`${baseUrl}/app.js`);
+    assert.equal(appJsRes.status, 200);
+    const appJs = await appJsRes.text();
+    assert.ok(appJs.includes('function openOwnerEventWorkspace'));
+    assert.ok(appJs.includes('function getActiveWorkspaceEventId'));
+
+    // Per-event automatic member count ("How many members will appear for <Event>?") + dynamic names
+    const bmEv = await reqJson(baseUrl, '/api/events', {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ project_id: projectId, name: 'Best Manager', code: 'BMGR', min_team_size: 0, max_team_size: 1 })
+    });
+    assert.equal(bmEv.status, 201);
+    const bmEvId = bmEv.data.event.id;
+    assert.equal(bmEv.data.event.min_team_size, 0);
+    assert.equal(bmEv.data.event.max_team_size, 1);
+
+    const bzEv = await reqJson(baseUrl, '/api/events', {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ project_id: projectId, name: 'Business Quiz', code: 'BQZ', min_team_size: 1, max_team_size: 3 })
+    });
+    assert.equal(bzEv.status, 201);
+    const bzEvId = bzEv.data.event.id;
+
+    // 0 members for all events rejected (400)
+    const zeroAllRes = await reqJson(baseUrl, '/api/public/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        answers: baseAnswers,
+        event_teams: [
+          { event_id: bmEvId, member_count: 0, participant_names: [] },
+          { event_id: bzEvId, member_count: 0, participant_names: [] }
+        ]
+      })
+    });
+    assert.equal(zeroAllRes.status, 400);
+
+    // Out-of-range member count rejected (Best Manager max is 1)
+    const overMaxBmRes = await reqJson(baseUrl, '/api/public/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        answers: baseAnswers,
+        event_teams: [
+          { event_id: bmEvId, member_count: 2, participant_names: ['One', 'Two'] }
+        ]
+      })
+    });
+    assert.equal(overMaxBmRes.status, 400);
+
+    // Mismatched member count vs filled names rejected (selected 3, filled only 2)
+    const mismatchRes = await reqJson(baseUrl, '/api/public/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        answers: baseAnswers,
+        event_teams: [
+          { event_id: bzEvId, member_count: 3, participant_names: ['One', 'Two'] }
+        ]
+      })
+    });
+    assert.equal(mismatchRes.status, 400);
+
+    // College A: 0 in Best Manager, 3 in Business Quiz -> 1 registration with 3 names
+    const reg3Res = await reqJson(baseUrl, '/api/public/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        answers: baseAnswers,
+        event_teams: [
+          { event_id: bmEvId, member_count: 0, participant_names: [] },
+          { event_id: bzEvId, member_count: 3, participant_names: ['Arun', 'Bala', 'Charan'] }
+        ]
+      })
+    });
+    assert.equal(reg3Res.status, 201);
+    assert.equal(reg3Res.data.registrations.length, 1);
+    assert.equal(reg3Res.data.registrations[0].event_id, bzEvId);
+    assert.equal(reg3Res.data.registrations[0].team_members, 'Arun, Bala, Charan');
+
+    // College B: 1 in Best Manager, 2 in Business Quiz -> 2 registrations with exact names
+    const reg2Res = await reqJson(baseUrl, '/api/public/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        answers: baseAnswers,
+        event_teams: [
+          { event_id: bmEvId, member_count: 1, participant_names: ['Deepa'] },
+          { event_id: bzEvId, member_count: 2, participant_names: ['Esha', 'Farhan'] }
+        ]
+      })
+    });
+    assert.equal(reg2Res.status, 201);
+    assert.equal(reg2Res.data.registrations.length, 2);
+    assert.equal(reg2Res.data.registrations[0].event_id, bmEvId);
+    assert.equal(reg2Res.data.registrations[0].team_members, 'Deepa');
+    assert.equal(reg2Res.data.registrations[1].event_id, bzEvId);
+    assert.equal(reg2Res.data.registrations[1].team_members, 'Esha, Farhan');
+
+    const regJsRes = await fetch(`${baseUrl}/register.js`);
+    assert.equal(regJsRes.status, 200);
+    const regJs = await regJsRes.text();
+    assert.ok(regJs.includes('How many members will appear for'));
+    assert.ok(regJs.includes('function renderEventMemberNameInputs'));
+    assert.ok(regJs.includes("fetch('/api/public/register'"));
+    assert.ok(regJs.includes('reg-preview-confirm-btn'));
+    const regHtmlRes = await fetch(`${baseUrl}/register.html`);
+    assert.equal(regHtmlRes.status, 200);
+    const regHtml = await regHtmlRes.text();
+    assert.ok(regHtml.includes('Review Your Registration'));
+    assert.ok(regHtml.includes('Confirm &amp; Submit Registration'));
+    assert.ok(regHtml.includes('participant-confirmation'));
   } finally {
     await server.closeDb();
     await new Promise((resolve) => server.close(resolve));
@@ -1311,11 +1557,404 @@ test('Turso HTTP v2 pipeline adapter, /api/health, and HTTPS proxy cookie work e
     });
     assert.equal(redoRes.status, 200);
     assert.equal(redoRes.data.redone, true);
+
+    const regCsvRes = await fetch(`${appBaseUrl}/api/projects/${projectId}/export-registrations`, {
+      headers: { Cookie: cookie }
+    });
+    assert.equal(regCsvRes.status, 200);
+    const regCsvBuf = Buffer.from(await regCsvRes.arrayBuffer());
+    assert.deepEqual(
+      [regCsvBuf[0], regCsvBuf[1], regCsvBuf[2]],
+      [0xef, 0xbb, 0xbf],
+      'Registrations CSV export should include UTF-8 BOM bytes for Excel'
+    );
+
+    const evListRes = await reqJson(appBaseUrl, `/api/events?projectId=${projectId}`, {
+      headers: { Cookie: cookie }
+    });
+    assert.equal(evListRes.status, 200);
+    const firstEventId = evListRes.data.events[0].id;
+    const prelimCsvRes = await fetch(`${appBaseUrl}/api/events/${firstEventId}/export`, {
+      headers: { Cookie: cookie }
+    });
+    assert.equal(prelimCsvRes.status, 200);
+    const prelimCsvBuf = Buffer.from(await prelimCsvRes.arrayBuffer());
+    assert.deepEqual(
+      [prelimCsvBuf[0], prelimCsvBuf[1], prelimCsvBuf[2]],
+      [0xef, 0xbb, 0xbf],
+      'Event prelims CSV export should include UTF-8 BOM bytes for Excel'
+    );
+
+    const indexHtml = await (await fetch(`${appBaseUrl}/`)).text();
+    assert.ok(indexHtml.includes('id="reg-export-excel-btn"'));
+    assert.ok(indexHtml.includes('id="reg-export-pdf-btn"'));
+    assert.ok(indexHtml.includes('id="reg-ep-excel-btn"'));
+    assert.ok(indexHtml.includes('id="reg-ep-pdf-btn"'));
+    assert.ok(indexHtml.includes('id="reg-ep-sections"'));
+    assert.ok(indexHtml.includes('id="reg-single-view-card"'));
+    assert.ok(indexHtml.includes('id="reg-edit-card"'));
+    assert.ok(indexHtml.includes('id="reg-ci-find-form"'));
+    assert.ok(indexHtml.includes('id="tab-attendance-report"'));
+    assert.ok(indexHtml.includes('id="home-attendance-box"'));
+    assert.ok(indexHtml.includes('id="tab-results-winners"'));
+    assert.ok(indexHtml.includes('id="home-winners-box"'));
+    assert.ok(indexHtml.includes('id="admin-shell"'));
+    assert.ok(indexHtml.includes('id="admin-sidebar"'));
+    assert.ok(indexHtml.includes('id="event-admin-navigation"'));
+    assert.ok(indexHtml.includes('id="registration-navigation"'));
+    assert.ok(indexHtml.includes('id="profile-menu-toggle"'));
+    assert.ok(indexHtml.includes('id="notifications-btn"'));
+    assert.ok(indexHtml.includes('id="sidebar-collapse-btn"'));
+    assert.ok(indexHtml.includes('id="sidebar-open-btn"'));
+    assert.ok(indexHtml.includes('class="workspace-body"'));
+    assert.ok(indexHtml.includes('id="ea-att-excel-btn"'));
+    assert.ok(indexHtml.includes('id="ea-att-pdf-btn"'));
+
+    const appJs = await (await fetch(`${appBaseUrl}/app.js`)).text();
+    assert.ok(appJs.includes('function downloadExcelCsv('));
+    assert.ok(appJs.includes('function downloadTableAsPdf('));
+    assert.ok(appJs.includes('function exportRoundData('));
+    assert.ok(appJs.includes('function renderRegEventParticipants('));
+    assert.ok(appJs.includes('function getRegEventWiseData('));
+    assert.ok(appJs.includes('function openSingleRegistrationView('));
+    assert.ok(appJs.includes('function openEditRegistrationGroup('));
+    assert.ok(appJs.includes('function renderRegCheckinPanel('));
+    assert.ok(appJs.includes('function renderOwnerAttendanceReport('));
+    assert.ok(appJs.includes('function renderOwnerScoreAndWinners('));
+    assert.ok(appJs.includes('async function autoPickPrizeWinners('));
+
+    const regHtml = await (await fetch(`${appBaseUrl}/register.html`)).text();
+    assert.ok(!regHtml.includes('Student Quiz Portal'));
+    assert.ok(!regHtml.includes('reg-quiz-link'));
+    assert.ok(!regHtml.includes('confirmed-quiz-btn'));
+    assert.ok(regHtml.includes('Your Registration Number:'));
+
+    // Multi-event single form submission shares one submission_id + REG-xxx reg_number
+    const ev2Res = await reqJson(appBaseUrl, '/api/events', {
+      method: 'POST',
+      headers: { Cookie: cookie },
+      body: JSON.stringify({
+        project_id: projectId,
+        name: 'Best Manager',
+        min_team_size: 0,
+        max_team_size: 2
+      })
+    });
+    assert.equal(ev2Res.status, 201);
+    const secondEventId = ev2Res.data.event.id;
+
+    const multiRegRes = await reqJson(appBaseUrl, '/api/public/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        answers: {},
+        event_teams: [
+          { event_id: firstEventId, member_count: 1, participant_names: ['Team Alpha Lead'] },
+          { event_id: secondEventId, member_count: 1, participant_names: ['BM Soloist'] }
+        ]
+      })
+    });
+    assert.equal(multiRegRes.status, 201);
+    assert.equal(multiRegRes.data.registrations.length, 2);
+    const subId1 = multiRegRes.data.registrations[0].submission_id;
+    const subId2 = multiRegRes.data.registrations[1].submission_id;
+    assert.ok(subId1 && subId1 === subId2, 'Multi-event rows from one submission share submission_id');
+    const regNo1 = multiRegRes.data.registrations[0].reg_number;
+    const regNo2 = multiRegRes.data.registrations[1].reg_number;
+    assert.ok(regNo1.startsWith('REG-') && regNo1 === regNo2, 'Multi-event rows from one submission share one combined REG number');
+    assert.equal(multiRegRes.data.registrations[0].lot_number, '');
+
+    // Second public registration also succeeds cleanly with empty initial lot_number
+    const multiRegRes2 = await reqJson(appBaseUrl, '/api/public/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        answers: {},
+        event_teams: [
+          { event_id: firstEventId, member_count: 1, participant_names: ['Second Team Lead'] }
+        ]
+      })
+    });
+    assert.equal(multiRegRes2.status, 201);
+    assert.ok(multiRegRes2.data.registration.reg_number.startsWith('REG-'));
+    assert.notEqual(multiRegRes2.data.registration.reg_number, regNo1);
+
+    // Check-In flow: assign Lot No., Lot Name, Payment (GPAY), and Check-In -> Check-Out across group
+    const checkInRes = await reqJson(appBaseUrl, `/api/registrations/${multiRegRes.data.registrations[0].id}`, {
+      method: 'PATCH',
+      headers: { Cookie: cookie },
+      body: JSON.stringify({
+        sync_group: true,
+        lot_number: 'LOT-099',
+        lot_name: 'Team Phoenix',
+        payment_method: 'GPAY',
+        checkin_status: 'CHECKED_IN'
+      })
+    });
+    assert.equal(checkInRes.status, 200);
+    assert.equal(checkInRes.data.registration.lot_name, 'Team Phoenix');
+    assert.equal(checkInRes.data.registration.payment_method, 'GPAY');
+    assert.equal(checkInRes.data.registration.checkin_status, 'CHECKED_IN');
+
+    // Edit grouped submission (per-event member names + CASH + CHECKED_OUT)
+    const editGroupRes = await reqJson(appBaseUrl, `/api/registrations/${multiRegRes.data.registrations[0].id}`, {
+      method: 'PATCH',
+      headers: { Cookie: cookie },
+      body: JSON.stringify({
+        lot_number: 'LOT-099',
+        lot_name: 'Team Phoenix',
+        payment_method: 'CASH',
+        group_updates: [
+          { id: multiRegRes.data.registrations[0].id, team_members: 'Edited Alpha 1, Edited Alpha 2', checkin_status: 'CHECKED_OUT' },
+          { id: multiRegRes.data.registrations[1].id, team_members: 'Edited BM Lead', checkin_status: 'CHECKED_OUT' }
+        ]
+      })
+    });
+    assert.equal(editGroupRes.status, 200);
+    const afterEditRegs = await reqJson(appBaseUrl, `/api/registrations?projectId=${projectId}`, {
+      headers: { Cookie: cookie }
+    });
+    const editedRows = afterEditRegs.data.registrations.filter((r) => r.submission_id === subId1);
+    assert.equal(editedRows.length, 2);
+    assert.equal(editedRows[0].lot_number, 'LOT-099');
+    assert.equal(editedRows[1].lot_number, 'LOT-099');
+    assert.equal(editedRows[0].lot_name, 'Team Phoenix');
+    assert.equal(editedRows[1].payment_method, 'CASH');
+    assert.equal(editedRows[0].checkin_status, 'CHECKED_OUT');
+    assert.equal(editedRows[0].team_members, 'Edited Alpha 1, Edited Alpha 2');
+    assert.equal(editedRows[1].team_members, 'Edited BM Lead');
+
+    // Owner Scores & Prize Winners API: scoreboard read, manual prize, and auto-prizes by score
+    const scoreRegA = await reqJson(appBaseUrl, `/api/registrations/${multiRegRes.data.registrations[0].id}`, {
+      method: 'PATCH',
+      headers: { Cookie: cookie },
+      body: JSON.stringify({ prelim_score: 78 })
+    });
+    assert.equal(scoreRegA.status, 200);
+    const scoreRegB = await reqJson(appBaseUrl, `/api/registrations/${multiRegRes2.data.registration.id}`, {
+      method: 'PATCH',
+      headers: { Cookie: cookie },
+      body: JSON.stringify({ prelim_score: 94 })
+    });
+    assert.equal(scoreRegB.status, 200);
+
+    const autoPrizeRes = await reqJson(appBaseUrl, `/api/events/${firstEventId}/auto-prizes`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+      body: '{}'
+    });
+    assert.equal(autoPrizeRes.status, 200);
+    assert.equal(autoPrizeRes.data.winners[0].registration_id, multiRegRes2.data.registration.id);
+    assert.equal(autoPrizeRes.data.winners[0].prize_position, '1ST');
+    assert.equal(autoPrizeRes.data.winners[1].registration_id, multiRegRes.data.registrations[0].id);
+    assert.equal(autoPrizeRes.data.winners[1].prize_position, '2ND');
+
+    const manualPrizeRes = await reqJson(appBaseUrl, `/api/registrations/${multiRegRes.data.registrations[1].id}`, {
+      method: 'PATCH',
+      headers: { Cookie: cookie },
+      body: JSON.stringify({ prize_position: '1ST', prize_note: 'Gold Medal' })
+    });
+    assert.equal(manualPrizeRes.status, 200);
+    assert.equal(manualPrizeRes.data.registration.prize_position, '1ST');
+    assert.equal(manualPrizeRes.data.registration.prize_note, 'Gold Medal');
+
+    const scoreboardRes = await reqJson(appBaseUrl, `/api/scoreboard?projectId=${projectId}`, {
+      headers: { Cookie: cookie }
+    });
+    assert.equal(scoreboardRes.status, 200);
+    assert.ok(Array.isArray(scoreboardRes.data.events));
+    assert.ok(Array.isArray(scoreboardRes.data.rounds));
+    assert.ok(Array.isArray(scoreboardRes.data.roundScores));
+    const sbTarget = scoreboardRes.data.registrations.find((r) => r.id === multiRegRes.data.registrations[1].id);
+    assert.equal(sbTarget.prize_position, '1ST');
+    assert.equal(sbTarget.prize_note, 'Gold Medal');
+
+    const groupDelRes = await reqJson(appBaseUrl, `/api/registrations/${multiRegRes.data.registrations[0].id}?scope=group`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie }
+    });
+    assert.equal(groupDelRes.status, 200);
+    const afterDelRegs = await reqJson(appBaseUrl, `/api/registrations?projectId=${projectId}`, {
+      headers: { Cookie: cookie }
+    });
+    assert.equal(
+      afterDelRegs.data.registrations.some((r) => r.submission_id === subId1),
+      false,
+      'Group delete should remove all event rows in that submission'
+    );
   } finally {
     await appServer.closeDb();
     await new Promise((resolve) => appServer.close(resolve));
     await new Promise((resolve) => mockTurso.server.close(resolve));
     mockTurso.sqlite.close();
+    fs.rmSync(TEST_DIR, { recursive: true, force: true });
+  }
+});
+
+test('Selected teams alone advance to later rounds and access their quizzes', async () => {
+  const { server, baseUrl } = await startTestServer();
+  try {
+    const setup = await reqJson(baseUrl, '/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ full_name: 'Round Owner', username: 'roundowner', password: 'secret' })
+    });
+    assert.equal(setup.status, 201);
+    const ownerCookie = extractCookie(setup.headers);
+
+    const projectRes = await reqJson(baseUrl, '/api/projects', {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ name: 'Round Advancement Project', project_type: 'Department' })
+    });
+    assert.equal(projectRes.status, 201);
+    const projectId = projectRes.data.project.id;
+
+    const eventRes = await reqJson(baseUrl, '/api/events', {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ project_id: projectId, code: 'ADV', name: 'Advancement Quiz', prelim_mode: 'ONLINE_QUIZ' })
+    });
+    assert.equal(eventRes.status, 201);
+    const eventId = eventRes.data.event.id;
+
+    const collegeRes = await reqJson(baseUrl, '/api/colleges', {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ project_id: projectId, name: 'Advancement College', short_code: 'ADV-C', college_type: 'INTER_COLLEGE' })
+    });
+    assert.equal(collegeRes.status, 201);
+    const collegeId = collegeRes.data.college.id;
+
+    const selectedTeamRes = await reqJson(baseUrl, '/api/registrations', {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ project_id: projectId, event_id: eventId, college_id: collegeId, participant_name: 'Selected Team' })
+    });
+    const pendingTeamRes = await reqJson(baseUrl, '/api/registrations', {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ project_id: projectId, event_id: eventId, college_id: collegeId, participant_name: 'Pending Team' })
+    });
+    const rejectedTeamRes = await reqJson(baseUrl, '/api/registrations', {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ project_id: projectId, event_id: eventId, college_id: collegeId, participant_name: 'Deselected Team' })
+    });
+    assert.equal(selectedTeamRes.status, 201);
+    assert.equal(pendingTeamRes.status, 201);
+    assert.equal(rejectedTeamRes.status, 201);
+    const selectedTeam = selectedTeamRes.data.registration;
+    const pendingTeam = pendingTeamRes.data.registration;
+    const rejectedTeam = rejectedTeamRes.data.registration;
+
+    const createRound = async (name) => reqJson(baseUrl, `/api/events/${eventId}/rounds`, {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ name, mode: 'ONLINE', max_score: 10 })
+    });
+    const createQuestion = async (roundId, questionText) => reqJson(baseUrl, `/api/events/${eventId}/questions`, {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({
+        round_id: roundId,
+        question_type: 'MCQ',
+        question_text: questionText,
+        option_a: 'Correct',
+        option_b: 'Wrong',
+        option_c: 'Wrong',
+        option_d: 'Wrong',
+        correct_option: 'A',
+        marks: 10
+      })
+    });
+    const setRoundStatus = async (roundId, status) => reqJson(baseUrl, `/api/rounds/${roundId}/status`, {
+      method: 'PATCH',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ status })
+    });
+    const markSelection = async (roundId, registrationId, selectionStatus) => reqJson(baseUrl, `/api/rounds/${roundId}/selection`, {
+      method: 'PATCH',
+      headers: { Cookie: ownerCookie },
+      body: JSON.stringify({ registration_id: registrationId, selection_status: selectionStatus })
+    });
+
+    const round1Res = await createRound('Round 1');
+    assert.equal(round1Res.status, 201);
+    const round1Id = round1Res.data.round.id;
+    const roundList = await reqJson(baseUrl, `/api/events/${eventId}/rounds`, { headers: { Cookie: ownerCookie } });
+    assert.equal(roundList.status, 200);
+    assert.equal(roundList.data.rounds[0].id, round1Id);
+    assert.equal(roundList.data.rounds[0].selected_count, 0);
+    assert.equal((await createQuestion(round1Id, 'Round 1 question')).status, 201);
+
+    const round1Scores = await reqJson(baseUrl, `/api/rounds/${round1Id}/scores`, { headers: { Cookie: ownerCookie } });
+    assert.equal(round1Scores.status, 200);
+    assert.deepEqual(new Set(round1Scores.data.scores.map((team) => team.id)), new Set([selectedTeam.id, pendingTeam.id, rejectedTeam.id]));
+
+    assert.equal((await markSelection(round1Id, selectedTeam.id, 'SELECTED')).status, 200);
+    assert.equal((await markSelection(round1Id, rejectedTeam.id, 'REJECTED')).status, 200);
+    assert.equal((await setRoundStatus(round1Id, 'RUNNING')).status, 200);
+    const round1PendingSession = await reqJson(
+      baseUrl,
+      `/api/quiz/session?projectId=${projectId}&roundId=${round1Id}&lot=${encodeURIComponent(pendingTeam.lot_number)}`
+    );
+    assert.equal(round1PendingSession.status, 200, 'Round 1 remains open to all event participants');
+
+    const round2Res = await createRound('Round 2');
+    assert.equal(round2Res.status, 201);
+    const round2Id = round2Res.data.round.id;
+    assert.equal((await createQuestion(round2Id, 'Round 2 question')).status, 201);
+
+    const round2Scores = await reqJson(baseUrl, `/api/rounds/${round2Id}/scores`, { headers: { Cookie: ownerCookie } });
+    assert.equal(round2Scores.status, 200);
+    assert.deepEqual(round2Scores.data.scores.map((team) => team.id), [selectedTeam.id]);
+    assert.equal((await markSelection(round2Id, pendingTeam.id, 'SELECTED')).status, 403);
+    assert.equal((await markSelection(round2Id, rejectedTeam.id, 'SELECTED')).status, 403);
+    assert.equal((await setRoundStatus(round2Id, 'RUNNING')).status, 200);
+
+    const selectedSession = await reqJson(
+      baseUrl,
+      `/api/quiz/session?projectId=${projectId}&roundId=${round2Id}&lot=${encodeURIComponent(selectedTeam.lot_number)}`
+    );
+    assert.equal(selectedSession.status, 200);
+    assert.equal(selectedSession.data.questions.length, 1);
+
+    for (const route of [
+      `/api/quiz/session?projectId=${projectId}&roundId=${round2Id}&lot=${encodeURIComponent(pendingTeam.lot_number)}`,
+      `/api/quiz/session?projectId=${projectId}&roundId=${round2Id}&lot=${encodeURIComponent(rejectedTeam.lot_number)}`,
+      `/api/quiz/session?projectId=${projectId}&eventId=${eventId}&lot=${encodeURIComponent(pendingTeam.lot_number)}`,
+      `/api/quiz/session?projectId=${projectId}&lot=${encodeURIComponent(pendingTeam.lot_number)}`
+    ]) {
+      assert.equal((await reqJson(baseUrl, route)).status, 403);
+    }
+
+    const blockedRoundSubmit = await reqJson(baseUrl, '/api/quiz/submit', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        round_id: round2Id,
+        lot_number: pendingTeam.lot_number,
+        answers: {},
+        time_taken_seconds: 5
+      })
+    });
+    assert.equal(blockedRoundSubmit.status, 403);
+
+    const blockedLegacySubmit = await reqJson(baseUrl, '/api/quiz/submit', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, lot_number: pendingTeam.lot_number, answers: {} })
+    });
+    assert.equal(blockedLegacySubmit.status, 400);
+
+    assert.equal((await markSelection(round2Id, selectedTeam.id, 'SELECTED')).status, 200);
+    const round3Res = await createRound('Round 3');
+    assert.equal(round3Res.status, 201);
+    const round3Scores = await reqJson(baseUrl, `/api/rounds/${round3Res.data.round.id}/scores`, { headers: { Cookie: ownerCookie } });
+    assert.equal(round3Scores.status, 200);
+    assert.deepEqual(round3Scores.data.scores.map((team) => team.id), [selectedTeam.id]);
+  } finally {
+    await server.closeDb();
+    await new Promise((resolve) => server.close(resolve));
     fs.rmSync(TEST_DIR, { recursive: true, force: true });
   }
 });

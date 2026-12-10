@@ -15,4 +15,4 @@ if ($nodeCmd) {
 
 Write-Host "Starting College Event Organisation (Prelims) on http://127.0.0.1:4050 ..." -ForegroundColor Cyan
 Start-Process "http://127.0.0.1:4050"
-& $nodePath (Join-Path $PSScriptRoot "server.js")
+& $nodePath --env-file-if-exists=.env (Join-Path $PSScriptRoot "live-server.js")

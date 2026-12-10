@@ -1,7 +1,9 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { URL } = require('node:url');
+
 const {
   DATA_DIR,
   EXPORTS_DIR,
@@ -105,6 +107,21 @@ async function generateLotNumber(db, projectId, eventId, eventCode) {
     }
   }
   return `${prefix}-${String(maxNum + 1).padStart(3, '0')}`;
+}
+
+async function generateRegistrationNumber(db, projectId) {
+  const rows = await db.all('SELECT reg_number, lot_number FROM registrations WHERE project_id = ?', projectId);
+  let maxNum = 0;
+  const pattern = /^REG-(\d+)$/;
+  for (const row of rows) {
+    for (const val of [row.reg_number, row.lot_number]) {
+      const match = pattern.exec(String(val || '').trim().toUpperCase());
+      if (match) {
+        maxNum = Math.max(maxNum, Number(match[1]));
+      }
+    }
+  }
+  return `REG-${String(maxNum + 1).padStart(3, '0')}`;
 }
 
 function parseFieldRow(row) {
@@ -461,6 +478,12 @@ function createAppServer(options = {}) {
            ORDER BY id ASC`,
           projectId
         );
+        const confirmationRow = await db.get(
+          `SELECT message_type, image_data, message, enabled
+           FROM registration_confirmations
+           WHERE project_id = ?`,
+          projectId
+        );
         const fieldRows = await db.all(
           `SELECT *
            FROM registration_fields
@@ -469,7 +492,13 @@ function createAppServer(options = {}) {
           projectId
         );
         const fields = fieldRows.map(parseFieldRow);
-        sendJson(res, 200, { project, events, colleges, contentBoxes, fields });
+        const confirmation = confirmationRow ? {
+          message_type: confirmationRow.message_type,
+          image_data: confirmationRow.image_data,
+          message: confirmationRow.message,
+          enabled: Boolean(confirmationRow.enabled)
+        } : null;
+        sendJson(res, 200, { project, events, colleges, contentBoxes, fields, confirmation });
         return;
       }
 
@@ -486,7 +515,14 @@ function createAppServer(options = {}) {
           return;
         }
 
-        const eventId = body.event_id ? Number(body.event_id) : null;
+        const customFields = (
+          await db.all('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC', projectId)
+        ).map(parseFieldRow);
+        const rawAnswers = body.answers && typeof body.answers === 'object' ? body.answers : {};
+        const cleanAnswers = {};
+        const hasEventTeamsArray = Array.isArray(body.event_teams);
+
+        const eventId = !hasEventTeamsArray && body.event_id ? Number(body.event_id) : null;
         let event = null;
         if (eventId) {
           event = await db.get('SELECT * FROM events WHERE id = ? AND project_id = ?', eventId, projectId);
@@ -495,18 +531,16 @@ function createAppServer(options = {}) {
             return;
           }
         }
-
-        const customFields = (
-          await db.all('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC', projectId)
-        ).map(parseFieldRow);
-        const rawAnswers = body.answers && typeof body.answers === 'object' ? body.answers : {};
         const participantNames = Array.isArray(body.participant_names)
           ? body.participant_names.map((n) => String(n || '').trim()).filter(Boolean)
           : null;
-        const cleanAnswers = {};
 
         for (const f of customFields) {
           if (f.field_type === 'EVENT_TEAM') {
+            if (hasEventTeamsArray) {
+              cleanAnswers[String(f.id)] = '';
+              continue;
+            }
             if (f.required && !event) {
               sendError(res, 400, `"${f.label}": please select an event`);
               return;
@@ -556,6 +590,160 @@ function createAppServer(options = {}) {
           cleanAnswers[String(f.id)] = val;
         }
 
+        const summary = customFields.length > 0
+          ? extractSummaryFromAnswers(customFields, cleanAnswers)
+          : {
+              participantName: String(body.participant_name || '').trim(),
+              collegeName: String(body.new_college_name || '').trim(),
+              department: String(body.department || '').trim(),
+              phone: String(body.phone || '').trim(),
+              email: String(body.email || '').trim(),
+              teamMembers: String(body.team_members || '').trim()
+            };
+
+        const resolveCollegeId = async () => {
+          let collegeId = body.college_id ? Number(body.college_id) : null;
+          const colNameToLink = String(body.new_college_name || summary.collegeName || '').trim();
+          if (!collegeId && colNameToLink) {
+            const existingCol = await db.get(
+              'SELECT id FROM colleges WHERE project_id = ? AND LOWER(name) = LOWER(?)',
+              projectId,
+              colNameToLink
+            );
+            if (existingCol) {
+              collegeId = existingCol.id;
+            } else {
+              const rawCode = String(body.new_college_code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+              const autoCode = rawCode || colNameToLink
+                .split(/\s+/)
+                .map((w) => w[0] || '')
+                .join('')
+                .toUpperCase()
+                .replace(/[^A-Z0-9]/g, '')
+                .slice(0, 6) || 'COL';
+              const colInfo = await db.run(
+                `INSERT INTO colleges (project_id, name, short_code, college_type, city)
+                 VALUES (?, ?, ?, ?, ?)`,
+                projectId,
+                colNameToLink,
+                autoCode,
+                body.new_college_type === 'INTRA_DEPARTMENT' ? 'INTRA_DEPARTMENT' : 'INTER_COLLEGE',
+                String(body.city || '').trim()
+              );
+              collegeId = Number(colInfo.lastInsertRowid);
+            }
+          }
+          return collegeId;
+        };
+
+        if (hasEventTeamsArray) {
+          const projectEvents = await db.all('SELECT * FROM events WHERE project_id = ? ORDER BY id ASC', projectId);
+          const eventsById = new Map(projectEvents.map((e) => [Number(e.id), e]));
+          const selectedTeams = [];
+
+          for (const item of body.event_teams) {
+            const evId = Number(item?.event_id);
+            const ev = eventsById.get(evId);
+            if (!ev) {
+              sendError(res, 404, 'Selected event not found for this project');
+              return;
+            }
+            const count = Number(item?.member_count ?? 0);
+            if (!Number.isInteger(count) || count < 0) {
+              sendError(res, 400, `Invalid member count for ${ev.name}`);
+              return;
+            }
+            if (count === 0) continue;
+
+            const minReq = Math.max(0, Number(ev.min_team_size ?? 1));
+            const maxAllowed = Math.max(minReq, Number(ev.max_team_size ?? ev.team_size ?? minReq));
+            if (count < minReq || count > maxAllowed) {
+              sendError(res, 400, `${ev.name} allows ${minReq === maxAllowed ? minReq : `${minReq} to ${maxAllowed}`} member(s)`);
+              return;
+            }
+            const names = Array.isArray(item?.participant_names)
+              ? item.participant_names.map((n) => String(n || '').trim()).filter(Boolean)
+              : [];
+            if (names.length !== count) {
+              sendError(res, 400, `Please enter all ${count} member name(s) for ${ev.name}`);
+              return;
+            }
+            selectedTeams.push({ ev, count, names });
+          }
+
+          if (projectEvents.length > 0 && selectedTeams.length === 0) {
+            sendError(res, 400, 'Please select the number of members for at least one event');
+            return;
+          }
+
+          const submissionId = crypto.randomUUID();
+          const createdRegistrations = await withUndoCheckpoint(
+            db,
+            projectId,
+            selectedTeams.length > 1
+              ? `Online reg (${selectedTeams.length} events)`
+              : `Online reg (${selectedTeams[0]?.ev.code || 'REG'})`,
+            async () => {
+              const collegeId = await resolveCollegeId();
+              const targets = selectedTeams.length > 0
+                ? selectedTeams
+                : [{ ev: null, count: 0, names: [] }];
+              const sharedRegNumber = await generateRegistrationNumber(db, projectId);
+              const createdList = [];
+
+              for (const entry of targets) {
+                const ev = entry.ev;
+                const entryAnswers = { ...cleanAnswers };
+                for (const f of customFields) {
+                  if (f.field_type === 'EVENT_TEAM') {
+                    entryAnswers[String(f.id)] = ev
+                      ? `${ev.name} (${entry.count}): ${entry.names.join(', ')}`
+                      : '';
+                  }
+                }
+                const pName = entry.names[0] || String(body.participant_name || summary.participantName || '').trim() || 'Participant';
+                const teamStr = entry.names.length ? entry.names.join(', ') : (summary.teamMembers || pName);
+                const info = await db.run(
+                  `INSERT INTO registrations (
+                     project_id, reg_number, lot_number, lot_name, submission_id, event_id, college_id, participant_name,
+                     team_members, department, phone, email, custom_answers_json, payment_method, checkin_status
+                   )
+                   VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'REGISTERED')`,
+                  projectId,
+                  sharedRegNumber,
+                  submissionId,
+                  ev ? ev.id : null,
+                  collegeId,
+                  pName,
+                  teamStr,
+                  String(body.department || summary.department || '').trim(),
+                  String(body.phone || summary.phone || '').trim(),
+                  String(body.email || summary.email || '').trim(),
+                  JSON.stringify(entryAnswers)
+                );
+                const row = await db.get(
+                  `SELECT r.*, e.name AS event_name, e.code AS event_code, e.prelim_mode,
+                          c.name AS college_name, c.short_code AS college_code, p.name AS project_name
+                   FROM registrations r
+                   LEFT JOIN events e ON e.id = r.event_id
+                   LEFT JOIN colleges c ON c.id = r.college_id
+                   JOIN projects p ON p.id = r.project_id
+                   WHERE r.id = ?`,
+                  info.lastInsertRowid
+                );
+                createdList.push(hydrateRegistration(row));
+              }
+              return createdList;
+            }
+          );
+
+          sendJson(res, 201, {
+            registration: createdRegistrations[0],
+            registrations: createdRegistrations
+          });
+          return;
+        }
+
         if (event && participantNames !== null && !customFields.some((f) => f.field_type === 'EVENT_TEAM')) {
           const minReq = Math.max(0, Number(event.min_team_size ?? 1));
           const maxAllowed = Math.max(minReq, Number(event.max_team_size ?? event.team_size ?? minReq));
@@ -568,17 +756,6 @@ function createAppServer(options = {}) {
             return;
           }
         }
-
-        const summary = customFields.length > 0
-          ? extractSummaryFromAnswers(customFields, cleanAnswers)
-          : {
-              participantName: String(body.participant_name || '').trim(),
-              collegeName: String(body.new_college_name || '').trim(),
-              department: String(body.department || '').trim(),
-              phone: String(body.phone || '').trim(),
-              email: String(body.email || '').trim(),
-              teamMembers: String(body.team_members || '').trim()
-            };
 
         const teamLeadFromNames = participantNames && participantNames.length ? participantNames[0] : '';
         const teamListFromNames = participantNames && participantNames.length ? participantNames.join(', ') : '';
@@ -593,46 +770,17 @@ function createAppServer(options = {}) {
           projectId,
           `Online reg (${event ? event.code : 'REG'})`,
           async () => {
-            let collegeId = body.college_id ? Number(body.college_id) : null;
-            const colNameToLink = String(body.new_college_name || summary.collegeName || '').trim();
-            if (!collegeId && colNameToLink) {
-              const existingCol = await db.get(
-                'SELECT id FROM colleges WHERE project_id = ? AND LOWER(name) = LOWER(?)',
-                projectId,
-                colNameToLink
-              );
-              if (existingCol) {
-                collegeId = existingCol.id;
-              } else {
-                const rawCode = String(body.new_college_code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-                const autoCode = rawCode || colNameToLink
-                  .split(/\s+/)
-                  .map((w) => w[0] || '')
-                  .join('')
-                  .toUpperCase()
-                  .replace(/[^A-Z0-9]/g, '')
-                  .slice(0, 6) || 'COL';
-                const colInfo = await db.run(
-                  `INSERT INTO colleges (project_id, name, short_code, college_type, city)
-                   VALUES (?, ?, ?, ?, ?)`,
-                  projectId,
-                  colNameToLink,
-                  autoCode,
-                  body.new_college_type === 'INTRA_DEPARTMENT' ? 'INTRA_DEPARTMENT' : 'INTER_COLLEGE',
-                  String(body.city || '').trim()
-                );
-                collegeId = Number(colInfo.lastInsertRowid);
-              }
-            }
-
-            const lotNumber = await generateLotNumber(db, projectId, event ? event.id : null, event ? event.code : 'REG');
+            const collegeId = await resolveCollegeId();
+            const regNumber = await generateRegistrationNumber(db, projectId);
+            const lotNumber = await generateLotNumber(db, projectId, event ? event.id : null, event ? event.code : 'LOT');
             const info = await db.run(
               `INSERT INTO registrations (
-                 project_id, lot_number, event_id, college_id, participant_name,
-                 team_members, department, phone, email, custom_answers_json, checkin_status
+                 project_id, reg_number, lot_number, lot_name, event_id, college_id, participant_name,
+                 team_members, department, phone, email, custom_answers_json, payment_method, checkin_status
                )
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REGISTERED')`,
+               VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, '', 'REGISTERED')`,
               projectId,
+              regNumber,
               lotNumber,
               event ? event.id : null,
               collegeId,
@@ -657,7 +805,7 @@ function createAppServer(options = {}) {
           }
         );
 
-        sendJson(res, 201, { registration });
+        sendJson(res, 201, { registration, registrations: [registration] });
         return;
       }
 
@@ -692,6 +840,7 @@ function createAppServer(options = {}) {
               pathname.startsWith('/api/colleges') ||
               pathname.startsWith('/api/registrations') ||
               pathname.startsWith('/api/registration-fields') ||
+              pathname === '/api/registration-confirmation' ||
               pathname.startsWith('/api/content-boxes') ||
               /^\/api\/projects\/\d+\/(undo|redo)$/.test(pathname);
             if (!allowed) {
@@ -699,6 +848,110 @@ function createAppServer(options = {}) {
               return;
             }
           }
+        }
+      }
+
+      if (pathname === '/api/registration-confirmation') {
+        if (!currentAdmin || !['OWNER', 'REG_ADMIN'].includes(currentAdmin.role)) {
+          sendError(res, 403, 'Only the Owner or Registration Admin can manage participant confirmation messages');
+          return;
+        }
+        if (method === 'GET') {
+          const projectId = requireProjectId(parsedUrl);
+          if (!projectId) {
+            sendError(res, 400, 'projectId is required');
+            return;
+          }
+          const confirmation = await db.get(
+            `SELECT project_id, message_type, image_data, message, enabled, updated_at
+             FROM registration_confirmations
+             WHERE project_id = ?`,
+            projectId
+          );
+          sendJson(res, 200, {
+            confirmation: confirmation ? {
+              ...confirmation,
+              enabled: Boolean(confirmation.enabled)
+            } : null
+          });
+          return;
+        }
+        if (method === 'PUT') {
+          const body = await readJsonBody(req);
+          const projectId = requireProjectId(parsedUrl, body);
+          const messageType = String(body.message_type || 'info');
+          const imageData = String(body.image_data || '');
+          const message = String(body.message || '').trim();
+          const allowedTypes = new Set(['info', 'announcement', 'success', 'warning']);
+          if (!projectId) {
+            sendError(res, 400, 'project_id is required');
+            return;
+          }
+          if (!allowedTypes.has(messageType)) {
+            sendError(res, 400, 'Message type must be info, announcement, success, or warning');
+            return;
+          }
+          if (message.length > 10000) {
+            sendError(res, 400, 'Message must be 10,000 characters or fewer');
+            return;
+          }
+          if (imageData) {
+            const imageMatch = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(imageData);
+            if (!imageMatch) {
+              sendError(res, 400, 'Image must be a PNG, JPEG, GIF, or WebP data URL');
+              return;
+            }
+            const imageBytes = Buffer.from(imageMatch[2], 'base64');
+            if (!imageBytes.length || imageBytes.length > 300 * 1024) {
+              sendError(res, 400, 'Image must be no larger than 300 KB');
+              return;
+            }
+            const mimeType = `image/${imageMatch[1]}`;
+            const isPng = mimeType === 'image/png' && imageBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+            const isJpeg = mimeType === 'image/jpeg' && imageBytes.length >= 3 && imageBytes[0] === 255 && imageBytes[1] === 216 && imageBytes[2] === 255;
+            const isGif = mimeType === 'image/gif' && ['GIF87a', 'GIF89a'].includes(imageBytes.subarray(0, 6).toString('ascii'));
+            const isWebp = mimeType === 'image/webp' &&
+              imageBytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+              imageBytes.subarray(8, 12).toString('ascii') === 'WEBP';
+            if (!isPng && !isJpeg && !isGif && !isWebp) {
+              sendError(res, 400, 'Image data does not match its PNG, JPEG, GIF, or WebP type');
+              return;
+            }
+          }
+          const project = await db.get('SELECT id FROM projects WHERE id = ?', projectId);
+          if (!project) {
+            sendError(res, 404, 'Event project not found');
+            return;
+          }
+          await db.run(
+            `INSERT INTO registration_confirmations
+               (project_id, message_type, image_data, message, enabled, updated_at)
+             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(project_id) DO UPDATE SET
+               message_type = excluded.message_type,
+               image_data = excluded.image_data,
+               message = excluded.message,
+               enabled = excluded.enabled,
+               updated_at = CURRENT_TIMESTAMP`,
+            projectId,
+            messageType,
+            imageData,
+            message,
+            body.enabled === true || body.enabled === 1 ? 1 : 0
+          );
+          const confirmation = await db.get(
+            `SELECT project_id, message_type, image_data, message, enabled, updated_at
+             FROM registration_confirmations
+             WHERE project_id = ?`,
+            projectId
+          );
+          sendJson(res, 200, {
+            confirmation: {
+              ...confirmation,
+              enabled: Boolean(confirmation.enabled)
+            }
+          });
+          return;
         }
       }
 
@@ -1479,8 +1732,8 @@ function createAppServer(options = {}) {
         const params = [eventId, eventId, eventId, event.project_id, eventId];
         if (search) {
           const like = `%${search}%`;
-          conditions.push('(r.lot_number LIKE ? OR r.participant_name LIKE ? OR r.team_members LIKE ? OR COALESCE(c.name, \'\') LIKE ? OR r.custom_answers_json LIKE ?)');
-          params.push(like, like, like, like, like);
+          conditions.push('(r.reg_number LIKE ? OR r.lot_number LIKE ? OR r.lot_name LIKE ? OR r.participant_name LIKE ? OR r.team_members LIKE ? OR COALESCE(c.name, \'\') LIKE ? OR r.custom_answers_json LIKE ?)');
+          params.push(like, like, like, like, like, like, like);
         }
         const participantRows = await db.all(
           `SELECT r.*, e.name AS event_name, e.code AS event_code,
@@ -1574,6 +1827,27 @@ function createAppServer(options = {}) {
         roundId
       );
 
+      const getPreviousRound = async (round) => db.get(
+        `SELECT id, name, sort_order
+         FROM event_rounds
+         WHERE event_id = ? AND sort_order < ?
+         ORDER BY sort_order DESC, id DESC
+         LIMIT 1`,
+        round.event_id,
+        round.sort_order
+      );
+
+      const isRegistrationAdvanced = async (round, registrationId) => {
+        const previousRound = await getPreviousRound(round);
+        if (!previousRound) return true;
+        const previousSelection = await db.get(
+          'SELECT selection_status FROM round_scores WHERE round_id = ? AND registration_id = ?',
+          previousRound.id,
+          registrationId
+        );
+        return previousSelection?.selection_status === 'SELECTED';
+      };
+
       // Event Rounds (Online with Shuffled Questions/Options or Paper with Team Mark Entry)
       const eventRoundsMatch = /^\/api\/events\/(\d+)\/rounds$/.exec(pathname);
       if (eventRoundsMatch) {
@@ -1591,7 +1865,6 @@ function createAppServer(options = {}) {
           const rounds = await db.all(
             `SELECT r.*,
                (SELECT COUNT(*) FROM quiz_questions q WHERE q.round_id = r.id) AS question_count,
-               (SELECT COUNT(*) FROM round_scores rs WHERE rs.round_id = r.id AND rs.score IS NOT NULL) AS scored_count,
                (SELECT COUNT(*) FROM round_scores rs WHERE rs.round_id = r.id AND rs.selection_status = 'SELECTED') AS selected_count
              FROM event_rounds r
              WHERE r.event_id = ?
@@ -1703,6 +1976,10 @@ function createAppServer(options = {}) {
           sendError(res, 404, 'Participant registration not found for this event');
           return;
         }
+        if (!(await isRegistrationAdvanced(round, regId))) {
+          sendError(res, 403, 'This participant was not selected in the previous round');
+          return;
+        }
         const actor = currentAdmin ? currentAdmin.username : 'Owner';
         await withUndoCheckpoint(db, round.project_id, `Team selection (${round.name})`, async () => {
           await db.run(
@@ -1802,6 +2079,24 @@ function createAppServer(options = {}) {
             round.project_id
           );
           const fields = fieldRows.map(parseFieldRow);
+          const previousRound = await getPreviousRound(round);
+          const advancementFilter = previousRound
+            ? `AND EXISTS (
+                 SELECT 1 FROM round_scores prior
+                 WHERE prior.round_id = ?
+                   AND prior.registration_id = r.id
+                   AND prior.selection_status = 'SELECTED'
+               )`
+            : '';
+          const queryParams = [
+            round.event_id,
+            round.event_id,
+            round.event_id,
+            roundId,
+            round.project_id,
+            round.event_id
+          ];
+          if (previousRound) queryParams.push(previousRound.id);
           const rawRows = await db.all(
             `SELECT r.*, e.name AS event_name, e.code AS event_code, c.name AS college_name,
                     COALESCE(
@@ -1825,16 +2120,12 @@ function createAppServer(options = {}) {
              LEFT JOIN event_attendance ea ON ea.event_id = ? AND ea.registration_id = r.id
              LEFT JOIN round_scores rs ON rs.round_id = ? AND rs.registration_id = r.id
              WHERE r.project_id = ? AND (r.event_id = ? OR r.event_id IS NULL)
+               ${advancementFilter}
              ORDER BY
                CASE WHEN rs.score IS NULL THEN 1 ELSE 0 END ASC,
                rs.score DESC,
                r.id ASC`,
-            round.event_id,
-            round.event_id,
-            round.event_id,
-            roundId,
-            round.project_id,
-            round.event_id
+            ...queryParams
           );
           const rows = rawRows.map(hydrateRegistration);
           sendJson(res, 200, { round, fields, scores: rows });
@@ -1853,6 +2144,10 @@ function createAppServer(options = {}) {
             const reg = await db.get('SELECT id, event_id FROM registrations WHERE id = ? AND project_id = ?', regId, round.project_id);
             if (!reg || (reg.event_id !== null && Number(reg.event_id) !== Number(round.event_id))) {
               sendError(res, 404, `Participant registration ${regId} not found for this event`);
+              return;
+            }
+            if (!(await isRegistrationAdvanced(round, regId))) {
+              sendError(res, 403, 'This participant was not selected in the previous round');
               return;
             }
             const rawScore = entry.score;
@@ -2046,6 +2341,100 @@ function createAppServer(options = {}) {
         return;
       }
 
+      const autoPrizesMatch = /^\/api\/events\/(\d+)\/auto-prizes$/.exec(pathname);
+      if (autoPrizesMatch && method === 'POST') {
+        const eventId = Number(autoPrizesMatch[1]);
+        const event = await db.get('SELECT * FROM events WHERE id = ?', eventId);
+        if (!event) {
+          sendError(res, 404, 'Event not found');
+          return;
+        }
+        const result = await withUndoCheckpoint(db, event.project_id, `Auto-pick winners (${event.code})`, async () => {
+          const eventRegs = await db.all(
+            'SELECT * FROM registrations WHERE project_id = ? AND event_id = ? ORDER BY id ASC',
+            event.project_id,
+            eventId
+          );
+          const rScores = await db.all(
+            'SELECT * FROM round_scores WHERE project_id = ? AND event_id = ?',
+            event.project_id,
+            eventId
+          );
+          const scoreMap = new Map();
+          for (const rs of rScores) {
+            const list = scoreMap.get(rs.registration_id) || [];
+            list.push(rs);
+            scoreMap.set(rs.registration_id, list);
+          }
+          const scored = eventRegs
+            .map((r) => {
+              const list = scoreMap.get(r.id) || [];
+              const numericRoundScores = list.filter((item) => item.score !== null && item.score !== undefined);
+              const roundTotal = numericRoundScores.reduce((acc, item) => acc + Number(item.score || 0), 0);
+              const totalTime = list.reduce((acc, item) => acc + Number(item.time_taken_seconds || 0), 0);
+              const effectiveScore = numericRoundScores.length > 0
+                ? roundTotal
+                : (r.prelim_score !== null && r.prelim_score !== undefined ? Number(r.prelim_score) : null);
+              return { reg: r, effectiveScore, totalTime };
+            })
+            .filter((item) => item.effectiveScore !== null)
+            .sort((a, b) => {
+              if (b.effectiveScore !== a.effectiveScore) return b.effectiveScore - a.effectiveScore;
+              const tieDiff = Number(b.reg.tie_breaker_score || 0) - Number(a.reg.tie_breaker_score || 0);
+              if (tieDiff !== 0) return tieDiff;
+              if (a.totalTime > 0 && b.totalTime > 0 && a.totalTime !== b.totalTime) {
+                return a.totalTime - b.totalTime;
+              }
+              return a.reg.id - b.reg.id;
+            });
+
+          await db.run('UPDATE registrations SET prize_position = ? WHERE project_id = ? AND event_id = ?', '', event.project_id, eventId);
+          const positions = ['1ST', '2ND', '3RD'];
+          const winners = [];
+          for (let i = 0; i < Math.min(positions.length, scored.length); i += 1) {
+            const prize = positions[i];
+            const item = scored[i];
+            await db.run('UPDATE registrations SET prize_position = ? WHERE id = ?', prize, item.reg.id);
+            winners.push({ registration_id: item.reg.id, prize_position: prize, score: item.effectiveScore });
+          }
+          return { winners };
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/scoreboard') {
+        const projectId = requireProjectId(parsedUrl);
+        if (!projectId) {
+          sendError(res, 400, 'projectId is required');
+          return;
+        }
+        const [events, rounds, roundScores, fieldRows, rawRegs] = await Promise.all([
+          db.all('SELECT * FROM events WHERE project_id = ? ORDER BY id ASC', projectId),
+          db.all('SELECT * FROM event_rounds WHERE project_id = ? ORDER BY event_id ASC, sort_order ASC, id ASC', projectId),
+          db.all('SELECT * FROM round_scores WHERE project_id = ? ORDER BY round_id ASC, registration_id ASC', projectId),
+          db.all('SELECT * FROM registration_fields WHERE project_id = ? ORDER BY sort_order ASC, id ASC', projectId),
+          db.all(
+            `SELECT r.*, e.name AS event_name, e.code AS event_code, e.max_score, e.qualifiers_limit, e.prelim_mode,
+                    c.name AS college_name, c.short_code AS college_code, c.college_type
+             FROM registrations r
+             LEFT JOIN events e ON e.id = r.event_id
+             LEFT JOIN colleges c ON c.id = r.college_id
+             WHERE r.project_id = ?
+             ORDER BY r.event_id ASC, r.id ASC`,
+            projectId
+          )
+        ]);
+        sendJson(res, 200, {
+          events,
+          rounds,
+          roundScores,
+          fields: fieldRows.map(parseFieldRow),
+          registrations: rawRegs.map(hydrateRegistration)
+        });
+        return;
+      }
+
       const exportMatch = /^\/api\/events\/(\d+)\/export$/.exec(pathname);
       if (exportMatch && method === 'GET') {
         const eventId = Number(exportMatch[1]);
@@ -2107,7 +2496,7 @@ function createAppServer(options = {}) {
           ].map(csvEscape).join(','));
         });
 
-        const csvContent = lines.join('\r\n');
+        const csvContent = '\uFEFF' + lines.join('\r\n');
         const safeProj = event.project_name.replace(/[^A-Z0-9_-]/gi, '_').slice(0, 24);
         const safeCode = event.code.replace(/[^A-Z0-9_-]/gi, '_');
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -2153,6 +2542,7 @@ function createAppServer(options = {}) {
           'Event',
           ...fields.map((f) => f.label),
           'Participant / Name',
+          'Team Members',
           'College / Dept',
           'Phone',
           'Email',
@@ -2165,13 +2555,14 @@ function createAppServer(options = {}) {
             r.event_code ? `${r.event_code} - ${r.event_name}` : '',
             ...fields.map((f) => r.custom_answers[String(f.id)] ?? ''),
             r.participant_name,
+            r.team_members || '',
             r.college_name || '',
             r.phone,
             r.email,
             r.checkin_status
           ].map(csvEscape).join(','));
         }
-        const csvContent = lines.join('\r\n');
+        const csvContent = '\uFEFF' + lines.join('\r\n');
         const safeProj = project.name.replace(/[^A-Z0-9_-]/gi, '_').slice(0, 24);
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
         const exportFilename = `${safeProj}_registrations_${stamp}.csv`;
@@ -2269,9 +2660,9 @@ function createAppServer(options = {}) {
           params.push(Number(collegeId));
         }
         if (search) {
-          conditions.push('(r.lot_number LIKE ? OR r.participant_name LIKE ? OR r.team_members LIKE ? OR COALESCE(c.name, \'\') LIKE ? OR r.custom_answers_json LIKE ?)');
+          conditions.push('(r.reg_number LIKE ? OR r.lot_number LIKE ? OR r.lot_name LIKE ? OR r.participant_name LIKE ? OR r.team_members LIKE ? OR COALESCE(c.name, \'\') LIKE ? OR r.custom_answers_json LIKE ?)');
           const like = `%${search.trim()}%`;
-          params.push(like, like, like, like, like);
+          params.push(like, like, like, like, like, like, like);
         }
 
         const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -2320,19 +2711,31 @@ function createAppServer(options = {}) {
           }
         }
         const participantName = String(body.participant_name || '').trim() || 'Participant';
+        const regNumber =
+          String(body.reg_number || '').trim().toUpperCase() ||
+          (await generateRegistrationNumber(db, projectId));
         const lotNumber =
           String(body.lot_number || '').trim().toUpperCase() ||
-          (await generateLotNumber(db, projectId, eventId, event ? event.code : 'REG'));
+          (await generateLotNumber(db, projectId, eventId, event ? event.code : 'LOT'));
+        const lotName = String(body.lot_name || '').trim();
+        const paymentMethod = ['CASH', 'GPAY'].includes(String(body.payment_method || '').toUpperCase())
+          ? String(body.payment_method).toUpperCase()
+          : '';
+        const initCheckin = ['REGISTERED', 'CHECKED_IN', 'CHECKED_OUT', 'ABSENT'].includes(body.checkin_status)
+          ? body.checkin_status
+          : 'REGISTERED';
 
-        const created = await withUndoCheckpoint(db, projectId, `Register ${lotNumber}`, async () => {
+        const created = await withUndoCheckpoint(db, projectId, `Register ${regNumber}`, async () => {
           const info = await db.run(
             `INSERT INTO registrations (
-               project_id, lot_number, event_id, college_id, participant_name,
-               team_members, department, phone, email, custom_answers_json, checkin_status
+               project_id, reg_number, lot_number, lot_name, event_id, college_id, participant_name,
+               team_members, department, phone, email, custom_answers_json, payment_method, checkin_status
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             projectId,
+            regNumber,
             lotNumber,
+            lotName,
             eventId,
             collegeId,
             participantName,
@@ -2341,7 +2744,8 @@ function createAppServer(options = {}) {
             String(body.phone || '').trim(),
             String(body.email || '').trim(),
             JSON.stringify(body.custom_answers && typeof body.custom_answers === 'object' ? body.custom_answers : {}),
-            ['REGISTERED', 'CHECKED_IN', 'ABSENT'].includes(body.checkin_status) ? body.checkin_status : 'REGISTERED'
+            paymentMethod,
+            initCheckin
           );
           const row = await db.get(
             `SELECT r.*, e.name AS event_name, e.code AS event_code, c.name AS college_name, c.short_code AS college_code
@@ -2373,12 +2777,14 @@ function createAppServer(options = {}) {
             (body.prelim_score !== undefined ||
               body.tie_breaker_score !== undefined ||
               body.qualification_status !== undefined ||
-              body.manual_override !== undefined)
+              body.manual_override !== undefined ||
+              body.prize_position !== undefined ||
+              body.prize_note !== undefined)
           ) {
-            sendError(res, 403, 'Only the Owner can edit preliminary scores or finalist qualification');
+            sendError(res, 403, 'Only the Owner can edit preliminary scores, finalist qualification, or prize winners');
             return;
           }
-          const nextCheckin = ['REGISTERED', 'CHECKED_IN', 'ABSENT'].includes(body.checkin_status)
+          const nextCheckin = ['REGISTERED', 'CHECKED_IN', 'CHECKED_OUT', 'ABSENT'].includes(body.checkin_status)
             ? body.checkin_status
             : existing.checkin_status;
           const nextScore = body.prelim_score === '' || body.prelim_score === null
@@ -2392,6 +2798,12 @@ function createAppServer(options = {}) {
             nextQual = body.qualification_status;
             nextOverride = body.manual_override !== undefined ? (body.manual_override ? 1 : 0) : 1;
           }
+          const nextPrize = body.prize_position !== undefined
+            ? (['1ST', '2ND', '3RD', 'CONSOLATION'].includes(String(body.prize_position).toUpperCase())
+                ? String(body.prize_position).toUpperCase()
+                : '')
+            : (existing.prize_position || '');
+          const nextPrizeNote = body.prize_note !== undefined ? String(body.prize_note).trim() : (existing.prize_note || '');
 
           let nextCustomJson = existing.custom_answers_json || '{}';
           let syncedSummary = null;
@@ -2405,37 +2817,240 @@ function createAppServer(options = {}) {
             }
           }
 
-          const updated = await withUndoCheckpoint(db, existing.project_id, `Update ${existing.lot_number}`, async () => {
-            await db.run(
-              `UPDATE registrations
-               SET checkin_status = ?, prelim_score = ?, tie_breaker_score = ?, remarks = ?,
-                   qualification_status = ?, manual_override = ?, participant_name = ?,
-                   team_members = ?, department = ?, phone = ?, email = ?, custom_answers_json = ?
-               WHERE id = ?`,
-              nextCheckin,
-              nextScore,
-              nextTie,
-              nextRemarks,
-              nextQual,
-              nextOverride,
-              body.participant_name !== undefined
-                ? String(body.participant_name).trim()
-                : (syncedSummary ? syncedSummary.participantName : existing.participant_name),
-              body.team_members !== undefined
-                ? String(body.team_members).trim()
-                : (syncedSummary && syncedSummary.teamMembers ? syncedSummary.teamMembers : existing.team_members),
-              body.department !== undefined
-                ? String(body.department).trim()
-                : (syncedSummary && syncedSummary.department ? syncedSummary.department : existing.department),
-              body.phone !== undefined
-                ? String(body.phone).trim()
-                : (syncedSummary && syncedSummary.phone ? syncedSummary.phone : existing.phone),
-              body.email !== undefined
-                ? String(body.email).trim()
-                : (syncedSummary && syncedSummary.email ? syncedSummary.email : existing.email),
-              nextCustomJson,
-              regId
+          const nextLot = body.lot_number !== undefined
+            ? String(body.lot_number).trim().toUpperCase()
+            : existing.lot_number;
+          const nextLotName = body.lot_name !== undefined
+            ? String(body.lot_name).trim()
+            : (existing.lot_name || '');
+          const nextPayment = body.payment_method !== undefined
+            ? (['CASH', 'GPAY'].includes(String(body.payment_method).toUpperCase())
+                ? String(body.payment_method).toUpperCase()
+                : '')
+            : (existing.payment_method || '');
+
+          const nowIso = new Date().toISOString();
+          const computeTimestamps = (row, status) => ({
+            checkedInAt: status === 'CHECKED_IN'
+              ? (row.checked_in_at || nowIso)
+              : (status === 'REGISTERED' ? null : (row.checked_in_at || null)),
+            checkedOutAt: status === 'CHECKED_OUT'
+              ? nowIso
+              : (status === 'REGISTERED' || status === 'CHECKED_IN' ? null : (row.checked_out_at || null))
+          });
+
+          let nextCollegeId = existing.college_id;
+          if (syncedSummary && syncedSummary.collegeName) {
+            const existingCol = await db.get(
+              'SELECT id FROM colleges WHERE project_id = ? AND LOWER(name) = LOWER(?)',
+              existing.project_id,
+              syncedSummary.collegeName
             );
+            if (existingCol) {
+              nextCollegeId = existingCol.id;
+            } else {
+              const autoCode = syncedSummary.collegeName
+                .split(/\s+/)
+                .map((w) => w[0] || '')
+                .join('')
+                .toUpperCase()
+                .replace(/[^A-Z0-9]/g, '')
+                .slice(0, 6) || 'COL';
+              const colInfo = await db.run(
+                `INSERT INTO colleges (project_id, name, short_code, college_type, city)
+                 VALUES (?, ?, ?, 'INTER_COLLEGE', '')`,
+                existing.project_id,
+                syncedSummary.collegeName,
+                autoCode
+              );
+              nextCollegeId = Number(colInfo.lastInsertRowid);
+            }
+          }
+
+          const labelRef = existing.reg_number || nextLot || existing.lot_number;
+          const updated = await withUndoCheckpoint(db, existing.project_id, `Update ${labelRef}`, async () => {
+            if (Array.isArray(body.group_updates) && body.group_updates.length > 0) {
+              for (const item of body.group_updates) {
+                const targetId = Number(item?.id);
+                if (!Number.isInteger(targetId) || targetId <= 0) continue;
+                const rowExisting = await db.get(
+                  'SELECT * FROM registrations WHERE id = ? AND project_id = ?',
+                  targetId,
+                  existing.project_id
+                );
+                if (!rowExisting) continue;
+
+                const rowMembersRaw = item.team_members !== undefined
+                  ? String(item.team_members).trim()
+                  : rowExisting.team_members;
+                const firstMember = rowMembersRaw
+                  ? rowMembersRaw.split(',').map((s) => s.trim()).filter(Boolean)[0] || ''
+                  : '';
+                const rowParticipant = item.participant_name !== undefined && String(item.participant_name).trim()
+                  ? String(item.participant_name).trim()
+                  : (firstMember || (syncedSummary && syncedSummary.participantName) || rowExisting.participant_name);
+                const rowCheckin = ['REGISTERED', 'CHECKED_IN', 'CHECKED_OUT', 'ABSENT'].includes(item.checkin_status)
+                  ? item.checkin_status
+                  : rowExisting.checkin_status;
+                const rowRemarks = item.remarks !== undefined ? String(item.remarks) : rowExisting.remarks;
+                const ts = computeTimestamps(rowExisting, rowCheckin);
+
+                let rowCustomJson = nextCustomJson;
+                if (body.custom_answers && typeof body.custom_answers === 'object') {
+                  let existingParsed = {};
+                  try {
+                    existingParsed = JSON.parse(rowExisting.custom_answers_json || '{}');
+                  } catch {
+                    existingParsed = {};
+                  }
+                  const mergedAnswers = { ...existingParsed, ...body.custom_answers };
+                  rowCustomJson = JSON.stringify(mergedAnswers);
+                }
+
+                await db.run(
+                  `UPDATE registrations
+                   SET lot_number = ?, lot_name = ?, payment_method = ?, college_id = ?, checkin_status = ?,
+                       checked_in_at = ?, checked_out_at = ?, remarks = ?,
+                       participant_name = ?, team_members = ?, department = ?, phone = ?, email = ?, custom_answers_json = ?
+                   WHERE id = ?`,
+                  nextLot,
+                  nextLotName,
+                  nextPayment,
+                  nextCollegeId,
+                  rowCheckin,
+                  ts.checkedInAt,
+                  ts.checkedOutAt,
+                  rowRemarks,
+                  rowParticipant,
+                  rowMembersRaw,
+                  syncedSummary && syncedSummary.department ? syncedSummary.department : rowExisting.department,
+                  syncedSummary && syncedSummary.phone ? syncedSummary.phone : rowExisting.phone,
+                  syncedSummary && syncedSummary.email ? syncedSummary.email : rowExisting.email,
+                  rowCustomJson,
+                  targetId
+                );
+              }
+            } else if (body.sync_group || body.scope === 'group') {
+              let groupRows = [existing];
+              if (existing.submission_id) {
+                groupRows = await db.all(
+                  'SELECT * FROM registrations WHERE project_id = ? AND submission_id = ?',
+                  existing.project_id,
+                  existing.submission_id
+                );
+              } else if (existing.reg_number) {
+                groupRows = await db.all(
+                  'SELECT * FROM registrations WHERE project_id = ? AND reg_number = ?',
+                  existing.project_id,
+                  existing.reg_number
+                );
+              }
+              for (const rowExisting of groupRows) {
+                const ts = computeTimestamps(rowExisting, nextCheckin);
+                await db.run(
+                  `UPDATE registrations
+                   SET lot_number = ?, lot_name = ?, payment_method = ?, checkin_status = ?,
+                       checked_in_at = ?, checked_out_at = ?, remarks = ?
+                   WHERE id = ?`,
+                  nextLot,
+                  nextLotName,
+                  nextPayment,
+                  nextCheckin,
+                  ts.checkedInAt,
+                  ts.checkedOutAt,
+                  body.remarks !== undefined ? nextRemarks : rowExisting.remarks,
+                  rowExisting.id
+                );
+              }
+            } else {
+              const ts = computeTimestamps(existing, nextCheckin);
+              await db.run(
+                `UPDATE registrations
+                 SET lot_number = ?, lot_name = ?, payment_method = ?, college_id = ?, checkin_status = ?,
+                     checked_in_at = ?, checked_out_at = ?, prelim_score = ?, tie_breaker_score = ?, remarks = ?,
+                     qualification_status = ?, manual_override = ?, prize_position = ?, prize_note = ?,
+                     participant_name = ?, team_members = ?, department = ?, phone = ?, email = ?, custom_answers_json = ?
+                 WHERE id = ?`,
+                nextLot,
+                nextLotName,
+                nextPayment,
+                nextCollegeId,
+                nextCheckin,
+                ts.checkedInAt,
+                ts.checkedOutAt,
+                nextScore,
+                nextTie,
+                nextRemarks,
+                nextQual,
+                nextOverride,
+                nextPrize,
+                nextPrizeNote,
+                body.participant_name !== undefined
+                  ? String(body.participant_name).trim()
+                  : (syncedSummary ? syncedSummary.participantName : existing.participant_name),
+                body.team_members !== undefined
+                  ? String(body.team_members).trim()
+                  : (syncedSummary && syncedSummary.teamMembers ? syncedSummary.teamMembers : existing.team_members),
+                body.department !== undefined
+                  ? String(body.department).trim()
+                  : (syncedSummary && syncedSummary.department ? syncedSummary.department : existing.department),
+                body.phone !== undefined
+                  ? String(body.phone).trim()
+                  : (syncedSummary && syncedSummary.phone ? syncedSummary.phone : existing.phone),
+                body.email !== undefined
+                  ? String(body.email).trim()
+                  : (syncedSummary && syncedSummary.email ? syncedSummary.email : existing.email),
+                nextCustomJson,
+                regId
+              );
+            }
+
+            if (body.checkin_status !== undefined) {
+              let attendanceGroup = [existing];
+              if (existing.submission_id) {
+                attendanceGroup = await db.all(
+                  'SELECT * FROM registrations WHERE project_id = ? AND submission_id = ?',
+                  existing.project_id,
+                  existing.submission_id
+                );
+              } else if (existing.reg_number) {
+                attendanceGroup = await db.all(
+                  'SELECT * FROM registrations WHERE project_id = ? AND reg_number = ?',
+                  existing.project_id,
+                  existing.reg_number
+                );
+              }
+              const attendanceStatus = nextCheckin === 'CHECKED_IN'
+                ? 'PRESENT'
+                : (nextCheckin === 'ABSENT' ? 'ABSENT' : 'REGISTERED');
+              for (const groupRegistration of attendanceGroup) {
+                const timestamps = computeTimestamps(groupRegistration, nextCheckin);
+                await db.run(
+                  `UPDATE registrations
+                   SET checkin_status = ?, checked_in_at = ?, checked_out_at = ?
+                   WHERE id = ?`,
+                  nextCheckin,
+                  timestamps.checkedInAt,
+                  timestamps.checkedOutAt,
+                  groupRegistration.id
+                );
+                if (groupRegistration.event_id) {
+                  await db.run(
+                    `INSERT INTO event_attendance (project_id, event_id, registration_id, status, updated_by, updated_at)
+                     VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                     ON CONFLICT(event_id, registration_id) DO UPDATE SET
+                       status = excluded.status,
+                       updated_by = excluded.updated_by,
+                       updated_at = CURRENT_TIMESTAMP`,
+                    groupRegistration.project_id,
+                    groupRegistration.event_id,
+                    groupRegistration.id,
+                    attendanceStatus,
+                    currentAdmin?.username || 'Registration Committee'
+                  );
+                }
+              }
+            }
 
             const row = await db.get(
               `SELECT r.*, e.name AS event_name, e.code AS event_code, e.max_score, e.qualifiers_limit,
@@ -2452,8 +3067,29 @@ function createAppServer(options = {}) {
           return;
         }
         if (method === 'DELETE') {
+          const scope = parsedUrl.searchParams.get('scope');
+          const idsParam = String(parsedUrl.searchParams.get('ids') || '')
+            .split(',')
+            .map((v) => Number(v.trim()))
+            .filter((n) => Number.isInteger(n) && n > 0);
+
           await withUndoCheckpoint(db, existing.project_id, `Delete ${existing.lot_number}`, async () => {
-            await db.run('DELETE FROM registrations WHERE id = ?', regId);
+            if (scope === 'group' && existing.submission_id) {
+              await db.run(
+                'DELETE FROM registrations WHERE project_id = ? AND submission_id = ?',
+                existing.project_id,
+                existing.submission_id
+              );
+            } else if (idsParam.length > 1) {
+              const placeholders = idsParam.map(() => '?').join(',');
+              await db.run(
+                `DELETE FROM registrations WHERE project_id = ? AND id IN (${placeholders})`,
+                existing.project_id,
+                ...idsParam
+              );
+            } else {
+              await db.run('DELETE FROM registrations WHERE id = ?', regId);
+            }
           });
           sendJson(res, 200, { deleted: true });
           return;
@@ -2472,6 +3108,10 @@ function createAppServer(options = {}) {
       };
 
       const serveOnlineRoundSession = async (round, reg) => {
+        if (!(await isRegistrationAdvanced(round, reg.id))) {
+          sendError(res, 403, 'You were not selected to advance from the previous round');
+          return;
+        }
         const existingSubmission = await db.get(
           'SELECT * FROM round_scores WHERE round_id = ? AND registration_id = ? AND submitted_at IS NOT NULL',
           round.id,
@@ -2602,16 +3242,18 @@ function createAppServer(options = {}) {
             return;
           }
           const reg = await db.get(
-            `SELECT r.*, COALESCE(c.name, '') AS college_name
-             FROM registrations r
-             LEFT JOIN colleges c ON c.id = r.college_id
-             WHERE r.project_id = ? AND UPPER(r.lot_number) = ? AND (r.event_id IS NULL OR r.event_id = ?)`,
+            `SELECT * FROM registrations
+             WHERE project_id = ? AND (UPPER(lot_number) = ? OR UPPER(COALESCE(reg_number, '')) = ?) AND (event_id IS NULL OR event_id = ?)
+             ORDER BY CASE WHEN event_id = ? THEN 0 ELSE 1 END, id ASC
+             LIMIT 1`,
             round.project_id,
             lot,
+            lot,
+            round.event_id,
             round.event_id
           );
           if (!reg) {
-            sendError(res, 404, `No participant found with Lot Number "${lot}" for this event`);
+            sendError(res, 404, 'Participant registration not found');
             return;
           }
           await serveOnlineRoundSession(round, reg);
@@ -2635,12 +3277,14 @@ function createAppServer(options = {}) {
                     ? AS prelim_mode, ? AS quiz_duration_minutes, ? AS max_score, ? AS rules, ? AS project_name
              FROM registrations r
              LEFT JOIN colleges c ON c.id = r.college_id
-             WHERE r.project_id = ? AND UPPER(r.lot_number) = ? AND (r.event_id IS NULL OR r.event_id = ?)`,
+             WHERE r.project_id = ? AND (UPPER(r.lot_number) = ? OR UPPER(COALESCE(r.reg_number, '')) = ?) AND (r.event_id = ? OR r.event_id IS NULL)
+             ORDER BY CASE WHEN r.event_id = ? THEN 0 ELSE 1 END, r.id ASC
+             LIMIT 1`,
             ev.name, ev.code, ev.prelim_mode, ev.quiz_duration_minutes, ev.max_score, ev.rules, ev.project_name,
-            ev.project_id, lot, eventId
+            ev.project_id, lot, lot, eventId, eventId
           );
           if (!reg) {
-            sendError(res, 404, `No participant found with Lot Number "${lot}" for ${ev.name}`);
+            sendError(res, 404, `No participant found with Lot / Registration Number "${lot}" for ${ev.name}`);
             return;
           }
           const running = await findRunningOnlineRoundForEvent(eventId);
@@ -2685,27 +3329,41 @@ function createAppServer(options = {}) {
              LEFT JOIN events e ON e.id = r.event_id
              LEFT JOIN colleges c ON c.id = r.college_id
              JOIN projects p ON p.id = r.project_id
-             WHERE r.project_id = ? AND UPPER(r.lot_number) = ?`
+             WHERE r.project_id = ? AND (UPPER(r.lot_number) = ? OR UPPER(COALESCE(r.reg_number, '')) = ?)
+             ORDER BY CASE WHEN UPPER(r.lot_number) = ? THEN 0 ELSE 1 END, r.id ASC`
           : `SELECT r.*, e.name AS event_name, e.code AS event_code, e.prelim_mode, e.quiz_duration_minutes,
                     e.max_score, e.rules, COALESCE(c.name, '') AS college_name, p.name AS project_name
              FROM registrations r
              LEFT JOIN events e ON e.id = r.event_id
              LEFT JOIN colleges c ON c.id = r.college_id
              JOIN projects p ON p.id = r.project_id
-             WHERE UPPER(r.lot_number) = ?`;
+             WHERE UPPER(r.lot_number) = ? OR UPPER(COALESCE(r.reg_number, '')) = ?
+             ORDER BY CASE WHEN UPPER(r.lot_number) = ? THEN 0 ELSE 1 END, r.id ASC`;
         const matches = projectId
-          ? await db.all(query, projectId, lot)
-          : await db.all(query, lot);
+          ? await db.all(query, projectId, lot, lot, lot)
+          : await db.all(query, lot, lot, lot);
 
         if (matches.length === 0) {
           sendError(res, 404, `No participant found with Lot Number "${lot}"`);
           return;
         }
-        if (matches.length > 1) {
+        const uniqueProjectCount = new Set(matches.map((m) => m.project_id)).size;
+        if (uniqueProjectCount > 1) {
           sendError(res, 400, 'Multiple projects have this Lot Number. Open the Quiz Portal from your active project.');
           return;
         }
-        const registration = matches[0];
+        let registration = matches[0];
+        if (matches.length > 1) {
+          for (const candidate of matches) {
+            if (candidate.event_id) {
+              const activeRnd = await findRunningOnlineRoundForEvent(candidate.event_id);
+              if (activeRnd) {
+                registration = candidate;
+                break;
+              }
+            }
+          }
+        }
 
         const runningRounds = registration.event_id
           ? await db.all(
@@ -2789,13 +3447,21 @@ function createAppServer(options = {}) {
           }
           const reg = await db.get(
             `SELECT * FROM registrations
-             WHERE project_id = ? AND UPPER(lot_number) = ? AND (event_id IS NULL OR event_id = ?)`,
+             WHERE project_id = ? AND (UPPER(lot_number) = ? OR UPPER(COALESCE(reg_number, '')) = ?) AND (event_id IS NULL OR event_id = ?)
+             ORDER BY CASE WHEN event_id = ? THEN 0 ELSE 1 END, id ASC
+             LIMIT 1`,
             round.project_id,
             lot,
+            lot,
+            round.event_id,
             round.event_id
           );
           if (!reg) {
             sendError(res, 404, 'Participant registration not found');
+            return;
+          }
+          if (!(await isRegistrationAdvanced(round, reg.id))) {
+            sendError(res, 403, 'You were not selected to advance from the previous round');
             return;
           }
           const existingRoundSub = await db.get(
@@ -2804,7 +3470,7 @@ function createAppServer(options = {}) {
             reg.id
           );
           if (existingRoundSub) {
-            sendError(res, 409, `${round.name} has already been submitted for this Lot Number`);
+            sendError(res, 409, `${round.name} has already been submitted for this Lot / Registration Number`);
             return;
           }
 
@@ -2876,20 +3542,30 @@ function createAppServer(options = {}) {
               `SELECT r.*, e.quiz_duration_minutes
                FROM registrations r
                JOIN events e ON e.id = r.event_id
-               WHERE r.project_id = ? AND UPPER(r.lot_number) = ?`,
+               WHERE r.project_id = ? AND (UPPER(r.lot_number) = ? OR UPPER(COALESCE(r.reg_number, '')) = ?)`,
               projectId,
+              lot,
               lot
             )
           : await db.get(
               `SELECT r.*, e.quiz_duration_minutes
                FROM registrations r
                JOIN events e ON e.id = r.event_id
-               WHERE UPPER(r.lot_number) = ?`,
+               WHERE UPPER(r.lot_number) = ? OR UPPER(COALESCE(r.reg_number, '')) = ?`,
+              lot,
               lot
             );
 
         if (!registration) {
           sendError(res, 404, 'Participant registration not found');
+          return;
+        }
+        const onlineRoundCount = await db.get(
+          "SELECT COUNT(*) AS count FROM event_rounds WHERE event_id = ? AND mode = 'ONLINE'",
+          registration.event_id
+        );
+        if (Number(onlineRoundCount?.count || 0) > 0) {
+          sendError(res, 400, 'Please submit using the active round quiz session');
           return;
         }
         const existing = await db.get('SELECT * FROM quiz_submissions WHERE registration_id = ?', registration.id);

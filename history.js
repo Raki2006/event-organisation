@@ -83,16 +83,17 @@ async function restoreProjectSnapshot(db, projectId, snapshot) {
     }
 
     const insertRegSql = `
-      INSERT INTO registrations (id, project_id, lot_number, event_id, college_id, participant_name, team_members, department, phone, email, custom_answers_json, checkin_status, prelim_score, tie_breaker_score, remarks, qualification_status, manual_override, quiz_submitted_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO registrations (id, project_id, reg_number, lot_number, lot_name, submission_id, event_id, college_id, participant_name, team_members, department, phone, email, custom_answers_json, payment_method, checkin_status, checked_in_at, checked_out_at, prelim_score, tie_breaker_score, remarks, qualification_status, manual_override, prize_position, prize_note, quiz_submitted_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
     for (const r of snapshot.registrations) {
       await tx.run(
         insertRegSql,
-        r.id, r.project_id, r.lot_number, r.event_id, r.college_id, r.participant_name,
-        r.team_members, r.department, r.phone, r.email, r.custom_answers_json || '{}', r.checkin_status,
+        r.id, r.project_id, r.reg_number || '', r.lot_number || '', r.lot_name || '', r.submission_id ?? null, r.event_id, r.college_id, r.participant_name,
+        r.team_members, r.department, r.phone, r.email, r.custom_answers_json || '{}', r.payment_method || '', r.checkin_status,
+        r.checked_in_at ?? null, r.checked_out_at ?? null,
         r.prelim_score, r.tie_breaker_score, r.remarks, r.qualification_status,
-        r.manual_override, r.quiz_submitted_at, r.created_at
+        r.manual_override, r.prize_position || '', r.prize_note || '', r.quiz_submitted_at, r.created_at
       );
     }
 

@@ -4,11 +4,13 @@ data/
 *.db-wal
 *.db-shm
 
-# Dependencies & environment files
+# Dependencies and local environment
 node_modules/
 .env
 .env.*
+!.env.example
 
-# OS / Editor files
+# OS / editor files
 .DS_Store
 Thumbs.db
+.vscode/*.local.json

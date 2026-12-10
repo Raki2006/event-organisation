@@ -1,0 +1,17 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "node",
+      "request": "launch",
+      "name": "Launch Event Organisation Server",
+      "program": "${workspaceFolder}/live-server.js",
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "HOST": "127.0.0.1",
+        "PORT": "4050",
+        "DATA_DIR": "${workspaceFolder}/data"
+      }
+    }
+  ]
+}

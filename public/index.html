@@ -68,20 +68,203 @@
     </div>
   </section>
 
+  <div id="admin-shell" class="admin-shell hidden">
+    <button type="button" id="admin-backdrop" class="admin-backdrop hidden" aria-label="Close navigation"></button>
+    <aside id="admin-sidebar" class="admin-sidebar" aria-label="Admin navigation">
+      <div class="admin-brand">
+        <div class="admin-brand-mark" aria-hidden="true">CEO</div>
+        <div class="admin-brand-copy">
+          <strong>College Fest</strong>
+          <span>Event Organisation</span>
+        </div>
+      </div>
+
+      <div class="admin-sidebar-scroll">
+        <div id="admin-primary-nav-caption" class="admin-nav-caption">Workspace</div>
+        <nav id="admin-primary-nav" class="admin-nav-list" aria-label="Workspace pages">
+          <button type="button" id="nav-projects" class="admin-nav-link" data-nav-projects="true" data-non-event-admin="true" title="Projects">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>
+            <span class="admin-nav-label">Projects</span>
+          </button>
+          <button type="button" class="admin-nav-link tab-btn" data-tab="overview" data-nav-roles="OWNER" title="Overview">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/></svg>
+            <span class="admin-nav-label">Overview</span>
+          </button>
+          <button type="button" class="admin-nav-link tab-btn" data-tab="admins" data-owner-only="true" title="Admins &amp; Links">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span class="admin-nav-label">Admins &amp; Links</span>
+          </button>
+          <button type="button" class="admin-nav-link tab-btn" data-tab="events" data-owner-only="true" title="Events &amp; Workspaces">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+            <span class="admin-nav-label">Events &amp; Workspaces</span>
+          </button>
+          <button type="button" class="admin-nav-link tab-btn" data-tab="registrations" data-non-event-admin="true" title="Registration Desk">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h-3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3"/><path d="M8 2h8v4H8zM8 11h8M8 15h6"/></svg>
+            <span class="admin-nav-label">Registration Desk</span>
+          </button>
+          <button type="button" class="admin-nav-link tab-btn" data-tab="shortlist" data-owner-only="true" title="Scoring &amp; Shortlist">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/></svg>
+            <span class="admin-nav-label">Scoring &amp; Shortlist</span>
+          </button>
+          <button type="button" class="admin-nav-link tab-btn" data-tab="attendance-report" data-owner-only="true" title="Attendance">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
+            <span class="admin-nav-label">Attendance</span>
+          </button>
+          <button type="button" class="admin-nav-link tab-btn" data-tab="results-winners" data-owner-only="true" title="Scores &amp; Winners">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M15.5 13.5 17 22l-5-3-5 3 1.5-8.5"/></svg>
+            <span class="admin-nav-label">Scores &amp; Winners</span>
+          </button>
+        </nav>
+
+        <section id="event-admin-navigation" class="admin-context-nav hidden" aria-label="Event workspace navigation">
+          <div class="admin-nav-caption" id="event-admin-nav-title">Event workspace</div>
+          <div class="admin-nav-list">
+            <button type="button" class="ea-nav-btn admin-nav-link active" data-ea-nav="overview" onclick="selectEventAdminSection('overview')" title="Overview">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/></svg>
+              <span class="admin-nav-label">Overview</span>
+            </button>
+            <button type="button" class="ea-nav-btn admin-nav-link" data-ea-nav="team-size" onclick="selectEventAdminSection('team-size')" title="Team Size">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M19 8v6M22 11h-6"/></svg>
+              <span class="admin-nav-label">Team Size</span>
+              <span class="ea-nav-badge" id="ea-nav-team-badge">1</span>
+            </button>
+            <button type="button" class="ea-nav-btn admin-nav-link" data-ea-nav="attendance" onclick="selectEventAdminSection('attendance')" title="Participants &amp; Attendance">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/></svg>
+              <span class="admin-nav-label">Participants &amp; Attendance</span>
+              <span class="ea-nav-badge" id="ea-nav-participants-count">0</span>
+            </button>
+            <button type="button" class="ea-nav-btn admin-nav-link" data-ea-nav="add-round" onclick="selectEventAdminSection('add-round')" title="Add Event Round">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/></svg>
+              <span class="admin-nav-label">Add Event Round</span>
+            </button>
+          </div>
+          <div class="admin-nav-caption admin-nav-caption-row">
+            <span>Event Rounds</span>
+            <span class="ea-nav-badge" id="ea-rounds-count">0</span>
+          </div>
+          <div id="ea-round-tabs" class="admin-nav-list"></div>
+        </section>
+
+        <section id="registration-navigation" class="admin-context-nav hidden" aria-label="Registration desk navigation">
+          <div class="admin-nav-caption">Registration desk</div>
+          <div class="admin-nav-list">
+            <button type="button" class="ea-nav-btn admin-nav-link active" data-reg-nav="link" onclick="selectRegSection('link')" title="Registration Link">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.72-1.71"/></svg>
+              <span class="admin-nav-label">Registration Link</span>
+            </button>
+            <button type="button" class="ea-nav-btn admin-nav-link" data-reg-nav="fields" onclick="selectRegSection('fields')" title="Form Fields">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span class="admin-nav-label">Form Fields</span>
+              <span class="ea-nav-badge" id="reg-nav-fields-count">0</span>
+            </button>
+            <button type="button" class="ea-nav-btn admin-nav-link" data-reg-nav="responses" onclick="selectRegSection('responses')" title="Submitted Registrations">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg>
+              <span class="admin-nav-label">Submitted Registrations</span>
+              <span class="ea-nav-badge" id="reg-nav-responses-count">0</span>
+            </button>
+            <button type="button" class="ea-nav-btn admin-nav-link" data-reg-nav="participants" onclick="selectRegSection('participants')" title="Event Participants">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span class="admin-nav-label">Event Participants</span>
+              <span class="ea-nav-badge" id="reg-nav-participants-count">0</span>
+            </button>
+            <button type="button" class="ea-nav-btn admin-nav-link" data-reg-nav="checkin" onclick="selectRegSection('checkin')" title="Attendance &amp; Lots">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 12 2 2 4-4"/><circle cx="12" cy="12" r="10"/></svg>
+              <span class="admin-nav-label">Attendance &amp; Lots</span>
+              <span class="ea-nav-badge" id="reg-nav-checkin-count">0</span>
+            </button>
+            <button type="button" class="ea-nav-btn admin-nav-link" data-reg-nav="confirmation" data-registration-editors-only="true" onclick="selectRegSection('confirmation')" title="Confirmation Message">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a4 4 0 0 1-4 4H7l-4 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M8 10h8M8 14h5"/></svg>
+              <span class="admin-nav-label">Confirmation Message</span>
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <div class="admin-sidebar-footer">
+        <span class="admin-footer-dot" aria-hidden="true"></span>
+        <span class="admin-nav-label">Admin workspace</span>
+        <button type="button" id="sidebar-collapse-btn" class="sidebar-collapse-btn" aria-label="Collapse sidebar" title="Collapse sidebar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <div class="admin-main">
+      <header id="admin-header" class="admin-header no-print">
+        <div class="admin-heading-group">
+          <button type="button" id="sidebar-open-btn" class="mobile-menu-btn" aria-label="Open navigation">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+          <div class="admin-heading">
+            <nav class="admin-breadcrumb" aria-label="Breadcrumb">
+              <span>College Event Organisation</span>
+              <span id="breadcrumb-project-wrap" class="hidden"><span aria-hidden="true">/</span><span id="active-project-title">Project</span></span>
+              <span aria-hidden="true">/</span>
+              <span id="breadcrumb-page">Projects</span>
+            </nav>
+            <h1 id="header-page-title">Projects</h1>
+          </div>
+        </div>
+
+        <div class="admin-header-actions">
+          <div id="header-workspace-actions" class="header-workspace-actions hidden">
+            <button type="button" id="undo-btn" class="icon-action-btn" data-non-event-admin="true" disabled title="Nothing to undo (Ctrl+Z)" aria-label="Undo">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v6h6M3 13a9 9 0 1 0 2.64-6.36L3 9"/></svg>
+            </button>
+            <button type="button" id="redo-btn" class="icon-action-btn" data-non-event-admin="true" disabled title="Nothing to redo (Ctrl+Y)" aria-label="Redo">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 7v6h-6M21 13a9 9 0 1 1-2.64-6.36L21 9"/></svg>
+            </button>
+            <button type="button" id="copy-reg-link-btn" class="header-tool-btn" data-non-event-admin="true">Copy Registration Link</button>
+            <a id="open-reg-link" href="/register.html" target="_blank" class="header-tool-btn" data-non-event-admin="true">Registration Form ↗</a>
+            <a id="open-quiz-portal-link" href="/quiz.html" target="_blank" class="header-tool-btn" data-non-event-admin="true">Quiz Portal ↗</a>
+          </div>
+
+          <div class="header-menu-wrap">
+            <button type="button" id="notifications-btn" class="icon-action-btn notifications-trigger" aria-label="Notifications" aria-expanded="false" aria-controls="notifications-menu" title="Notifications">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+              <span id="notification-count" class="notification-count hidden"></span>
+            </button>
+            <section id="notifications-menu" class="header-popover notifications-menu hidden" aria-label="Notifications">
+              <div class="popover-heading">
+                <strong>Notifications</strong>
+                <span id="notification-summary">Up to date</span>
+              </div>
+              <div id="notification-list" class="notification-list"><p class="muted">No new notifications.</p></div>
+            </section>
+          </div>
+
+          <div class="header-menu-wrap">
+            <button type="button" id="profile-menu-toggle" class="profile-trigger" aria-expanded="false" aria-controls="profile-menu">
+              <span id="profile-avatar" class="profile-avatar" aria-hidden="true">A</span>
+              <span class="profile-trigger-copy">
+                <strong id="profile-name">Admin</strong>
+                <span id="profile-role">Administrator</span>
+              </span>
+              <svg class="profile-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <section id="profile-menu" class="header-popover profile-menu hidden" aria-label="Admin profile menu">
+              <div class="profile-menu-identity">
+                <strong id="profile-menu-name">Admin</strong>
+                <span id="profile-menu-username">@admin</span>
+                <span id="profile-menu-role">Administrator</span>
+              </div>
+              <button type="button" id="switch-project-btn" class="profile-menu-item" data-non-event-admin="true">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>
+                <span>Switch project</span>
+              </button>
+              <button type="button" id="workspace-logout-btn" class="profile-menu-item profile-menu-logout">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg>
+                <span>Sign out</span>
+              </button>
+            </section>
+          </div>
+        </div>
+      </header>
+
+      <div class="admin-content">
   <!-- START / PROJECT LAUNCHER SCREEN (shown after login until user opens a project) -->
   <section id="project-launcher" class="launcher-shell hidden">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
-      <div class="inline-controls">
-        <span class="pill pill-green" id="launcher-admin-badge">Owner</span>
-      </div>
-      <div class="inline-controls">
-        <button type="button" id="launcher-logout-btn" class="btn btn-sm btn-ghost">Sign Out</button>
-      </div>
-    </div>
-
     <div class="launcher-hero">
-      <div class="brand-badge large">CEO</div>
-      <h1>Event Organisation</h1>
       <p class="muted">Select a project or create a new one. All data is saved locally on <code id="launcher-storage-path">D:\event-organisation\data</code>.</p>
     </div>
 
@@ -131,40 +314,15 @@
 
   <!-- WORKSPACE SHELL (hidden until user creates or opens a named project) -->
   <div id="workspace-shell" class="hidden">
-    <header class="topbar no-print">
-      <div class="topbar-left">
-        <div class="brand-badge">CEO</div>
-        <div>
-          <div class="title-row">
-            <h1 id="active-project-title">Event Organisation</h1>
-            <span class="pill pill-blue" id="active-project-type">Department</span>
-            <span class="pill pill-green" id="active-admin-pill">Owner</span>
-          </div>
-          <p class="subtitle">
-            <span id="active-project-organiser">Preliminary Round Management</span> &bull;
-            Local Storage on <code id="storage-badge">D:\event-organisation\data</code>
-          </p>
-        </div>
-      </div>
-      <div class="topbar-actions inline-controls">
-        <button type="button" id="undo-btn" class="btn btn-topbar" data-non-event-admin="true" disabled title="Nothing to undo (Ctrl+Z)">&#8630; Undo</button>
-        <button type="button" id="redo-btn" class="btn btn-topbar" data-non-event-admin="true" disabled title="Nothing to redo (Ctrl+Y)">&#8631; Redo</button>
-        <button type="button" id="copy-reg-link-btn" class="btn btn-topbar" data-non-event-admin="true">Copy Registration Link</button>
-        <a id="open-reg-link" href="/register.html" target="_blank" class="btn btn-topbar" data-non-event-admin="true">Registration Form ↗</a>
-        <a id="open-quiz-portal-link" href="/quiz.html" target="_blank" class="btn btn-secondary" data-non-event-admin="true">Quiz Portal ↗</a>
-        <button type="button" id="switch-project-btn" class="btn btn-ghost" data-non-event-admin="true">&larr; Switch Project</button>
-        <button type="button" id="workspace-logout-btn" class="btn btn-ghost">Sign Out</button>
-      </div>
-    </header>
-
-    <nav class="tabbar no-print" data-non-event-admin="true">
-      <button class="tab-btn active" data-tab="overview">1. Home</button>
-      <button class="tab-btn" data-tab="registrations" data-non-event-admin="true">3. Registration Desk &amp; Content Boxes</button>
-      <button class="tab-btn" data-tab="shortlist" data-owner-only="true">4. Scoring &amp; Finalist Shortlist</button>
-    </nav>
-
-    <main class="container">
-      <!-- TAB 1: HOME -->
+    <div class="sr-only" aria-hidden="true">
+      <span id="active-project-type">Department</span>
+      <span id="active-admin-pill">Owner</span>
+      <span id="active-project-organiser">Preliminary Round Management</span>
+      <code id="storage-badge">D:\event-organisation\data</code>
+    </div>
+    <div class="workspace-body">
+      <main class="container workspace-main">
+        <!-- TAB 1: HOME -->
       <section id="tab-overview" class="tab-panel active">
         <div class="home-tiles-grid" data-owner-only="true">
           <button type="button" id="home-create-admins-box" class="home-click-box" data-owner-only="true" onclick="switchTab('admins')">
@@ -176,47 +334,53 @@
           </button>
           <button type="button" id="home-events-box" class="home-click-box" data-owner-only="true" onclick="switchTab('events')">
             <div>
-              <span class="home-click-box-title">Events</span>
-              <span class="home-click-box-desc">Add events and create admin usernames &amp; passwords for each event.</span>
+              <span class="home-click-box-title">Events &amp; Event Workspace</span>
+              <span class="home-click-box-desc">Add events, create Event Admins, and open any event to edit rounds, questions, marks &amp; attendance.</span>
+            </div>
+            <span class="home-click-box-cta">Open &rarr;</span>
+          </button>
+          <button type="button" id="home-reg-desk-box" class="home-click-box" data-owner-only="true" onclick="switchTab('registrations')">
+            <div>
+              <span class="home-click-box-title">Registration Form &amp; Responses</span>
+              <span class="home-click-box-desc">Edit registration form questions, view submitted teams, allocate lots, and export PDF / Excel.</span>
+            </div>
+            <span class="home-click-box-cta">Open &rarr;</span>
+          </button>
+          <button type="button" id="home-attendance-box" class="home-click-box" data-owner-only="true" onclick="switchTab('attendance-report')">
+            <div>
+              <span class="home-click-box-title">Present / Absent &amp; Lot Report</span>
+              <span class="home-click-box-desc">Open dedicated Owner page showing all teams marked Present or Absent with Lot No., Lot Name &amp; Payment.</span>
+            </div>
+            <span class="home-click-box-cta">Open &rarr;</span>
+          </button>
+          <button type="button" id="home-winners-box" class="home-click-box" data-owner-only="true" onclick="switchTab('results-winners')">
+            <div>
+              <span class="home-click-box-title">Scores &amp; Prize Winners</span>
+              <span class="home-click-box-desc">See round &amp; prelim scores for every event, declare 1st / 2nd / 3rd Prize Winners, and export Excel / PDF.</span>
             </div>
             <span class="home-click-box-cta">Open &rarr;</span>
           </button>
         </div>
+      </section>
 
-        <!-- EVENT ADMIN WORKSPACE (visible when signed in as EVENT_ADMIN) -->
+      <!-- EVENT WORKSPACE (used by Event Admin for their event, and by Owner for any selected event) -->
+      <section id="tab-event-workspace" class="tab-panel">
+        <div class="card no-print" data-owner-only="true" style="margin-bottom:14px;padding:14px 18px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div class="inline-controls">
+              <button type="button" class="btn btn-ghost" onclick="switchTab('events')">&larr; Back to Events</button>
+              <span class="pill pill-green">Owner Mode &bull; Full Edit Access</span>
+            </div>
+            <div class="inline-controls">
+              <label for="owner-workspace-event-select" style="font-weight:600;font-size:0.88rem;">Managing Event:</label>
+              <select id="owner-workspace-event-select" style="min-width:220px;"></select>
+            </div>
+          </div>
+        </div>
+
+        <!-- EVENT ADMIN WORKSPACE (visible for EVENT_ADMIN and when OWNER opens an event) -->
         <div id="event-admin-workspace" class="hidden">
           <div class="ea-layout">
-            <aside class="ea-sidebar no-print">
-              <div class="ea-sidebar-head">
-                <h2 id="event-admin-home-title">Event Admin Workspace</h2>
-                <p class="muted" id="event-admin-home-desc" style="font-size:0.8rem;">Manage event settings, attendance &amp; rounds.</p>
-              </div>
-
-              <div class="ea-nav-group-label">Workspace Menu</div>
-              <div class="ea-nav-list">
-                <button type="button" class="ea-nav-btn active" data-ea-nav="overview" onclick="selectEventAdminSection('overview')">
-                  <span class="ea-nav-btn-label">Overview</span>
-                </button>
-                <button type="button" class="ea-nav-btn" data-ea-nav="team-size" onclick="selectEventAdminSection('team-size')">
-                  <span class="ea-nav-btn-label">Team Size (Min / Max)</span>
-                  <span class="ea-nav-badge" id="ea-nav-team-badge">1</span>
-                </button>
-                <button type="button" class="ea-nav-btn" data-ea-nav="attendance" onclick="selectEventAdminSection('attendance')">
-                  <span class="ea-nav-btn-label">Participants &amp; Attendance</span>
-                  <span class="ea-nav-badge" id="ea-nav-participants-count">0</span>
-                </button>
-                <button type="button" class="ea-nav-btn" data-ea-nav="add-round" onclick="selectEventAdminSection('add-round')">
-                  <span class="ea-nav-btn-label">+ Add Event Round</span>
-                </button>
-              </div>
-
-              <div class="ea-nav-group-label" style="margin-top:8px;">
-                <span>Event Rounds</span>
-                <span class="ea-nav-badge" id="ea-rounds-count">0</span>
-              </div>
-              <div id="ea-round-tabs" class="ea-nav-list"></div>
-            </aside>
-
             <div class="ea-main">
               <div class="ea-panel active" data-ea-panel="overview">
                 <div class="card">
@@ -307,6 +471,8 @@
                         <option value="REGISTERED">Not Marked</option>
                       </select>
                       <input id="ea-participant-search" type="search" placeholder="Search participants..." />
+                      <button type="button" id="ea-att-excel-btn" class="btn btn-secondary btn-sm">Excel (.csv)</button>
+                      <button type="button" id="ea-att-pdf-btn" class="btn btn-ghost btn-sm">Save PDF</button>
                     </div>
                   </div>
                   <div class="table-wrap">
@@ -401,6 +567,14 @@
               <label for="event-code">Event Code (optional)</label>
               <input id="event-code" type="text" placeholder="Auto if blank (e.g. QZ)" maxlength="8" />
             </div>
+            <div class="field">
+              <label for="event-min-team">Min Members (appears on Reg Form)</label>
+              <input id="event-min-team" type="number" min="0" value="0" />
+            </div>
+            <div class="field">
+              <label for="event-max-team">Max Members (appears on Reg Form)</label>
+              <input id="event-max-team" type="number" min="0" value="1" />
+            </div>
             <div class="field full form-actions">
               <button type="submit" class="btn btn-primary" id="event-submit-btn">+ Add Event</button>
             </div>
@@ -418,136 +592,253 @@
         </div>
       </section>
 
-      <!-- TAB 3: CUSTOM REGISTRATION FORM & RESPONSES -->
+      <!-- TAB 3: CUSTOM REGISTRATION FORM & RESPONSES (Left Sidebar Navigation) -->
       <section id="tab-registrations" class="tab-panel">
-        <div class="card no-print">
-          <div class="card-header" style="margin-bottom:0;align-items:center;">
-            <div>
-              <h2>Connected Registration Form Link</h2>
-              <p class="muted">Participants open this link to fill out your custom registration questions below.</p>
-              <code id="tab3-reg-url" style="display:inline-block;margin-top:6px;"></code>
-            </div>
-            <div class="inline-controls">
-              <button type="button" id="tab3-copy-reg-btn" class="btn btn-primary">Copy Registration Link</button>
-              <a id="tab3-open-reg-link" href="/register.html" target="_blank" class="btn btn-secondary">Open Registration Form ↗</a>
-            </div>
-          </div>
-        </div>
-
-        <div class="split-layout">
-          <div id="form-builder-card" class="card no-print">
-            <div class="card-header">
-              <h2 id="field-form-title">Add Question / Field to Registration Form</h2>
-              <button type="button" id="field-reset-btn" class="btn btn-ghost hidden">Cancel Edit</button>
-            </div>
-            <form id="reg-field-form" class="form-grid">
-              <input type="hidden" id="field-edit-id" />
-              <div class="field full">
-                <label for="field-label">Question / Field Label *</label>
-                <input id="field-label" type="text" placeholder="e.g. What is your College Name?" required />
-              </div>
-              <div class="field">
-                <label for="field-type">Answer Type</label>
-                <select id="field-type">
-                  <option value="TEXT">Short Text</option>
-                  <option value="TEXTAREA">Long Text / Paragraph</option>
-                  <option value="NUMBER">Number</option>
-                  <option value="PHONE">Phone Number</option>
-                  <option value="EMAIL">Email</option>
-                  <option value="SELECT">Dropdown Options</option>
-                  <option value="EVENT_TEAM">Event &amp; Team Participant Names</option>
-                </select>
-              </div>
-              <div id="field-placeholder-wrap" class="field">
-                <label for="field-placeholder">Hint / Placeholder (optional)</label>
-                <input id="field-placeholder" type="text" placeholder="e.g. Enter full college name" />
-              </div>
-              <div id="field-options-wrap" class="field full hidden">
-                <label for="field-options">Dropdown Options (comma-separated) *</label>
-                <input id="field-options" type="text" placeholder="e.g. B.Com, BBA, M.Com" />
-              </div>
-              <div id="field-number-bounds" class="field full hidden" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-                <div class="field">
-                  <label for="field-min">Minimum Value (optional)</label>
-                  <input id="field-min" type="number" step="any" placeholder="e.g. 1" />
+        <div class="ea-layout">
+          <div class="ea-main">
+            <div class="ea-panel active" data-reg-panel="link">
+              <div class="card no-print">
+                <div class="card-header" style="margin-bottom:0;align-items:center;">
+                  <div>
+                    <h2>Connected Registration Form Link</h2>
+                    <p class="muted">Participants open this link to fill out your custom registration questions.</p>
+                    <code id="tab3-reg-url" style="display:inline-block;margin-top:6px;word-break:break-all;"></code>
+                  </div>
+                  <div class="inline-controls">
+                    <button type="button" id="tab3-copy-reg-btn" class="btn btn-primary">Copy Registration Link</button>
+                    <a id="tab3-open-reg-link" href="/register.html" target="_blank" class="btn btn-secondary">Open Registration Form ↗</a>
+                  </div>
                 </div>
-                <div class="field">
-                  <label for="field-max">Maximum Value (optional)</label>
-                  <input id="field-max" type="number" step="any" placeholder="e.g. 100" />
+                <div class="inline-controls" style="margin-top:16px;">
+                  <button type="button" class="btn btn-secondary" onclick="selectRegSection('fields')">+ Add Question / Form Fields</button>
+                  <button type="button" class="btn btn-ghost" onclick="selectRegSection('responses')">View Submitted Registrations</button>
+                  <button type="button" class="btn btn-ghost" onclick="selectRegSection('participants')">View Event Participants</button>
+                  <button type="button" class="btn btn-ghost" onclick="selectRegSection('checkin')">Open Present / Absent &amp; Lot</button>
                 </div>
               </div>
-              <div class="field full">
-                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-                  <input id="field-required" type="checkbox" checked style="width:auto;" />
-                  <span>Required question</span>
-                </label>
-              </div>
-              <div class="field full">
-                <button type="submit" class="btn btn-primary" id="field-submit-btn">+ Add Field to Form</button>
-              </div>
-            </form>
-          </div>
+            </div>
 
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <h2>Registration Form Fields (<span id="reg-fields-count">0</span>)</h2>
-                <p class="muted">Shown in this exact order on the Registration Link.</p>
+            <div class="ea-panel" data-reg-panel="fields">
+              <div class="split-layout">
+                <div id="form-builder-card" class="card no-print">
+                  <div class="card-header">
+                    <h2 id="field-form-title">Add Question / Field to Registration Form</h2>
+                    <button type="button" id="field-reset-btn" class="btn btn-ghost hidden">Cancel Edit</button>
+                  </div>
+                  <form id="reg-field-form" class="form-grid">
+                    <input type="hidden" id="field-edit-id" />
+                    <div class="field full">
+                      <label for="field-label">Question / Field Label *</label>
+                      <input id="field-label" type="text" placeholder="e.g. What is your College Name?" required />
+                    </div>
+                    <div class="field">
+                      <label for="field-type">Answer Type</label>
+                      <select id="field-type">
+                        <option value="TEXT">Short Text</option>
+                        <option value="TEXTAREA">Long Text / Paragraph</option>
+                        <option value="NUMBER">Number</option>
+                        <option value="PHONE">Phone Number</option>
+                        <option value="EMAIL">Email</option>
+                        <option value="SELECT">Dropdown Options</option>
+                        <option value="EVENT_TEAM">Event &amp; Team Participant Names</option>
+                      </select>
+                    </div>
+                    <div id="field-placeholder-wrap" class="field">
+                      <label for="field-placeholder">Hint / Placeholder (optional)</label>
+                      <input id="field-placeholder" type="text" placeholder="e.g. Enter full college name" />
+                    </div>
+                    <div id="field-options-wrap" class="field full hidden">
+                      <label for="field-options">Dropdown Options (comma-separated) *</label>
+                      <input id="field-options" type="text" placeholder="e.g. B.Com, BBA, M.Com" />
+                    </div>
+                    <div id="field-number-bounds" class="field full hidden" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                      <div class="field">
+                        <label for="field-min">Minimum Value (optional)</label>
+                        <input id="field-min" type="number" step="any" placeholder="e.g. 1" />
+                      </div>
+                      <div class="field">
+                        <label for="field-max">Maximum Value (optional)</label>
+                        <input id="field-max" type="number" step="any" placeholder="e.g. 100" />
+                      </div>
+                    </div>
+                    <div class="field full">
+                      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                        <input id="field-required" type="checkbox" checked style="width:auto;" />
+                        <span>Required question</span>
+                      </label>
+                    </div>
+                    <div class="field full">
+                      <button type="submit" class="btn btn-primary" id="field-submit-btn">+ Add Field to Form</button>
+                    </div>
+                  </form>
+                </div>
+
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <h2>Registration Form Fields (<span id="reg-fields-count">0</span>)</h2>
+                      <p class="muted">Shown in this exact order on the Registration Link.</p>
+                    </div>
+                  </div>
+                  <div id="reg-fields-list" class="event-cards"></div>
+                </div>
               </div>
             </div>
-            <div id="reg-fields-list" class="event-cards"></div>
-          </div>
-        </div>
 
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2>Submitted Registrations</h2>
-              <p class="muted">View and edit participant responses submitted from your registration form.</p>
+            <div class="ea-panel" data-reg-panel="responses">
+              <div id="reg-responses-list-card" class="card">
+                <div class="card-header">
+                  <h2>Submitted Registrations</h2>
+                  <div class="inline-controls no-print">
+                    <button type="button" id="reg-export-excel-btn" class="btn btn-secondary btn-sm">Download Excel (.csv)</button>
+                    <button type="button" id="reg-export-pdf-btn" class="btn btn-ghost btn-sm">Save PDF</button>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead id="registrations-head"></thead>
+                    <tbody id="registrations-body"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div id="reg-single-view-card" class="card hidden"></div>
+              <div id="reg-edit-card" class="card hidden"></div>
             </div>
-            <div class="inline-controls no-print">
-              <select id="filter-reg-event">
-                <option value="">All Events</option>
-              </select>
-              <input id="filter-reg-search" type="search" placeholder="Search responses..." />
-              <button type="button" id="export-all-regs-btn" class="btn btn-secondary">Export CSV</button>
-            </div>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead id="registrations-head"></thead>
-              <tbody id="registrations-body"></tbody>
-            </table>
-          </div>
-        </div>
 
-        <div id="edit-reg-card" class="card hidden no-print">
-          <div class="card-header">
-            <div>
-              <h2 id="edit-reg-title">Edit Registration Response</h2>
-              <p class="muted">Edit any participant answer or attendance status.</p>
+            <div class="ea-panel" data-reg-panel="participants">
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Event Participants</h2>
+                    <p class="muted">Participants registered per event with Registration No., College Name &amp; Members.</p>
+                  </div>
+                  <div class="inline-controls no-print">
+                    <select id="reg-ep-event-filter">
+                      <option value="">All Events</option>
+                    </select>
+                    <input id="reg-ep-search" type="search" placeholder="Search event or member..." />
+                    <button type="button" id="reg-ep-excel-btn" class="btn btn-secondary btn-sm">Download Excel (.csv)</button>
+                    <button type="button" id="reg-ep-pdf-btn" class="btn btn-ghost btn-sm">Save PDF</button>
+                  </div>
+                </div>
+                <div id="reg-ep-sections"></div>
+              </div>
             </div>
-            <button type="button" id="cancel-edit-reg-btn" class="btn btn-ghost">Cancel</button>
+
+            <div class="ea-panel" data-reg-panel="checkin">
+              <div class="card no-print">
+                <div class="card-header">
+                  <div>
+                    <h2>Present / Absent &amp; Lot Allocation</h2>
+                    <p class="muted">Find a team by Registration No. at event start, set Lot No. &amp; Lot Name, select Cash / GPay payment, and mark Present or Absent.</p>
+                  </div>
+                </div>
+                <form id="reg-ci-find-form" class="inline-controls" style="margin-bottom:14px;">
+                  <input id="reg-ci-search" type="search" placeholder="Find by Registration No. (e.g. REG-001) or College..." style="min-width:260px;" />
+                  <button type="submit" id="reg-ci-find-btn" class="btn btn-primary">Find Registration</button>
+                </form>
+                <div id="reg-ci-selected-box"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Present / Absent &amp; Payment Register</h2>
+                    <p class="muted" id="reg-ci-summary-line">Click any row below to assign Lot No., Lot Name, Payment &amp; mark Present / Absent.</p>
+                  </div>
+                  <div class="inline-controls no-print">
+                    <select id="reg-ci-status-filter">
+                      <option value="">All Status</option>
+                      <option value="REGISTERED">Not Marked</option>
+                      <option value="CHECKED_IN">Present</option>
+                      <option value="ABSENT">Absent</option>
+                    </select>
+                    <button type="button" id="reg-ci-excel-btn" class="btn btn-secondary btn-sm">Download Excel (.csv)</button>
+                    <button type="button" id="reg-ci-pdf-btn" class="btn btn-ghost btn-sm">Save PDF</button>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Registration No.</th>
+                        <th>College Name</th>
+                        <th>Lot No.</th>
+                        <th>Lot Name</th>
+                        <th>Payment</th>
+                        <th>Status</th>
+                        <th class="no-print">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="reg-ci-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="ea-panel" data-reg-panel="confirmation">
+              <div class="split-layout confirmation-editor-layout">
+                <section class="card no-print">
+                  <div class="card-header">
+                    <div>
+                      <h2>Participant Confirmation Message</h2>
+                      <p class="muted">Shown to participants after they review and submit their registration.</p>
+                    </div>
+                  </div>
+                  <form id="registration-confirmation-form" class="form-grid">
+                    <div class="field full">
+                      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                        <input id="registration-confirmation-enabled" type="checkbox" checked style="width:auto;" />
+                        <span>Show information after registration</span>
+                      </label>
+                    </div>
+                    <div class="field full">
+                      <label for="registration-confirmation-type">Message type</label>
+                      <select id="registration-confirmation-type">
+                        <option value="info">Information</option>
+                        <option value="announcement">Announcement</option>
+                        <option value="success">Success</option>
+                        <option value="warning">Important / Warning</option>
+                      </select>
+                    </div>
+                    <div class="field full">
+                      <label for="registration-confirmation-image">Image (optional, max 300 KB)</label>
+                      <input id="registration-confirmation-image" type="file" accept="image/png,image/jpeg,image/gif,image/webp" />
+                      <small class="muted">PNG, JPEG, GIF, or WebP. The image is displayed between the message type and message.</small>
+                      <div class="inline-controls" style="margin-top:8px;">
+                        <button type="button" id="registration-confirmation-remove-image" class="btn btn-ghost btn-sm hidden">Remove image</button>
+                        <span id="registration-confirmation-image-status" class="muted" aria-live="polite"></span>
+                      </div>
+                    </div>
+                    <div class="field full">
+                      <label for="registration-confirmation-message">Message (optional)</label>
+                      <textarea id="registration-confirmation-message" rows="5" maxlength="10000" placeholder="Add instructions, venue details, or a note for participants..."></textarea>
+                    </div>
+                    <div class="field full">
+                      <button type="submit" id="registration-confirmation-save-btn" class="btn btn-primary">Save Confirmation Message</button>
+                    </div>
+                  </form>
+                </section>
+
+                <section class="card">
+                  <div class="card-header">
+                    <div>
+                      <h2>Participant Preview</h2>
+                      <p class="muted">This is how the information will appear after successful registration.</p>
+                    </div>
+                  </div>
+                  <div id="registration-confirmation-preview-empty" class="empty-state">
+                    Add a message or image to preview the confirmation information.
+                  </div>
+                  <article id="registration-confirmation-preview" class="participant-confirmation hidden">
+                    <span id="registration-confirmation-preview-type" class="confirmation-type confirmation-type--info">Information</span>
+                    <img id="registration-confirmation-preview-image" class="confirmation-image hidden" alt="Participant information" />
+                    <p id="registration-confirmation-preview-message" class="confirmation-message"></p>
+                  </article>
+                </section>
+              </div>
+            </div>
           </div>
-          <form id="edit-reg-form" class="form-grid">
-            <input type="hidden" id="edit-reg-id" />
-            <div id="edit-reg-custom-fields" class="field full"></div>
-            <div class="field">
-              <label for="edit-reg-checkin">Attendance</label>
-              <select id="edit-reg-checkin">
-                <option value="REGISTERED">Registered</option>
-                <option value="CHECKED_IN">Checked-In</option>
-                <option value="ABSENT">Absent</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="edit-reg-remarks">Desk Notes</label>
-              <input id="edit-reg-remarks" type="text" />
-            </div>
-            <div class="field full">
-              <button type="submit" class="btn btn-primary">Save Changes</button>
-            </div>
-          </form>
         </div>
       </section>
 
@@ -562,8 +853,8 @@
             <div class="inline-controls no-print">
               <select id="shortlist-event-select"></select>
               <button type="button" id="auto-shortlist-btn" class="btn btn-primary">Auto-Shortlist Top N</button>
-              <button type="button" id="export-csv-btn" class="btn btn-secondary">Export CSV to D:\</button>
-              <button type="button" id="print-shortlist-btn" class="btn btn-ghost">Print Sheet</button>
+              <button type="button" id="export-csv-btn" class="btn btn-secondary">Download Excel (.csv)</button>
+              <button type="button" id="print-shortlist-btn" class="btn btn-ghost">Save PDF / Print</button>
             </div>
           </div>
 
@@ -584,6 +875,104 @@
                 </tr>
               </thead>
               <tbody id="shortlist-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5B: OWNER PRESENT / ABSENT & LOT REGISTER -->
+      <section id="tab-attendance-report" class="tab-panel">
+        <div class="no-print" style="margin-bottom:14px;">
+          <button type="button" class="btn btn-ghost" onclick="switchTab('overview')">&larr; Back to Home</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Present / Absent &amp; Lot Register</h2>
+              <p class="muted">Live view of teams marked Present or Absent with Registration No., Lot No., Lot Name &amp; Cash / GPay payment.</p>
+            </div>
+            <div class="inline-controls no-print">
+              <select id="owner-att-filter">
+                <option value="MARKED">Present &amp; Absent</option>
+                <option value="CHECKED_IN">Present Only</option>
+                <option value="ABSENT">Absent Only</option>
+                <option value="ALL">All Registrations</option>
+              </select>
+              <input id="owner-att-search" type="search" placeholder="Search Reg No, Lot, College..." />
+              <button type="button" id="owner-att-excel-btn" class="btn btn-secondary btn-sm">Download Excel (.csv)</button>
+              <button type="button" id="owner-att-pdf-btn" class="btn btn-ghost btn-sm">Save PDF</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="owner-att-kpi" style="margin-bottom:16px;"></div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Registration No.</th>
+                  <th>College Name</th>
+                  <th>Lot No.</th>
+                  <th>Lot Name</th>
+                  <th>Events &amp; Members</th>
+                  <th>Payment</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="owner-att-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: OWNER SCORES & PRIZE WINNERS -->
+      <section id="tab-results-winners" class="tab-panel">
+        <div class="no-print" style="margin-bottom:14px;">
+          <button type="button" class="btn btn-ghost" onclick="switchTab('overview')">&larr; Back to Home</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Scores &amp; Prize Winners</h2>
+              <p class="muted">Live scoreboard across all event rounds &amp; prelims. Pick or assign 1st, 2nd &amp; 3rd Prize Winners and export results.</p>
+            </div>
+            <div class="inline-controls no-print" style="flex-wrap:wrap;">
+              <select id="owner-win-event-filter">
+                <option value="">All Events</option>
+              </select>
+              <select id="owner-win-status-filter">
+                <option value="ALL">All Teams</option>
+                <option value="WINNERS">Prize Winners Only</option>
+                <option value="SCORED">Scored Teams Only</option>
+              </select>
+              <input id="owner-win-search" type="search" placeholder="Search Lot, Reg No, College..." />
+              <button type="button" id="owner-win-auto-btn" class="btn btn-primary btn-sm">Auto-Pick Top 3 Winners</button>
+              <button type="button" id="owner-win-excel-btn" class="btn btn-secondary btn-sm">Download Excel (.csv)</button>
+              <button type="button" id="owner-win-pdf-btn" class="btn btn-ghost btn-sm">Save PDF</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="owner-win-kpi" style="margin-bottom:18px;"></div>
+
+          <div id="owner-win-podium" style="margin-bottom:20px;"></div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Event</th>
+                  <th>Reg / Lot No.</th>
+                  <th>College Name</th>
+                  <th>Members</th>
+                  <th>Round &amp; Prelim Scores</th>
+                  <th>Total Score</th>
+                  <th>Prize Winner</th>
+                  <th class="no-print">Prize Note &amp; Save</th>
+                </tr>
+              </thead>
+              <tbody id="owner-win-body"></tbody>
             </table>
           </div>
         </div>
@@ -678,7 +1067,11 @@
           </div>
         </div>
       </section>
-    </main>
+      </main>
+    </div>
+  </div>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast hidden"></div>
